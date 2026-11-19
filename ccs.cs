@@ -594,6 +594,22 @@ namespace PluginCCS {
     //----------------------------------------------------------------------------------------------------------------------------------------
     //----------------------------------------------------------------- CORE -----------------------------------------------------------------
     //----------------------------------------------------------------------------------------------------------------------------------------
+    public class CmdConvertScriptData : Command2 {
+        public override string name { get { return "ConvertScriptData"; } }
+        public override string type { get { return "other"; } }
+        public override bool museumUsable { get { return false; } }
+        public override LevelPermission defaultRank { get { return LevelPermission.Admin; } }
+
+        public override void Use(Player p, string message, CommandData data) {
+            string[] words = message.SplitSpaces();
+            if (words.Length < 2) { Help(p); return; }
+            Core.ConvertToSQL(p, words[0], words[1]);
+        }
+        public override void Help(Player p) {
+            p.Message("%T/{0} [package] [script]", name);
+            p.Message("%HConvert saved [package] to the SQL database.");
+        }
+    }
     public sealed class Core : Plugin {
         public static bool IsNA2 {
             get {
@@ -688,6 +704,35 @@ namespace PluginCCS {
                 new SavedScriptData(playerName).SetString(stringName, value, perms, scriptName);
             }
         }
+        internal static void ConvertToSQL(Player p, string stringName, string scriptName) {
+            int moved = 0;
+            lock(scriptDataLocker) {
+                foreach (Player pl in PlayerInfo.Online.Items) {
+                    ScriptData sd;
+                    if (scriptDataAtPlayer.TryGetValue(pl.name, out sd)) {
+                        sd.Save(); //flush any RAM-only data to disk to ensure it isn't missed when converting
+                    }
+                }
+
+                DirectoryInfo d = new DirectoryInfo(SavedScriptData.savePath);
+                DirectoryInfo[] inventories = d.GetDirectories();
+                p.Message("There are {0} directories.", inventories.Length);
+                for (int i = 0; i < inventories.Length; i++) {
+                    DirectoryInfo inv = inventories[i];
+                    //p.Message(inv.Name);
+                    //if (!Directory.Exists(SavedScriptData.savePath + inv.Name )) continue;
+                    SavedScriptData data = new SavedScriptData(inv.Name);
+                    string package = data.GetString(stringName, RunnerPerms.Staff, scriptName);
+                    if (package == "") continue;
+                    moved++;
+                    if (moved < 20) {
+                        p.Message("{0}, {1}", inv.Name, package);
+                    }
+                }
+            }
+            p.Message("---");
+            p.Message("DONE, moved {0}", moved);
+        }
 
 
         public static Command tempBlockCmd;
@@ -702,6 +747,7 @@ namespace PluginCCS {
         public static Command itemsCmd;
         public static Command updateOsScriptCmd;
         public static Command downloadScriptCmd;
+        public static Command convertCmd;
 
         static Command[] cmds = new Command[] { new KeybindCommand(), new CmdDefineHotkey(), new CmdScriptAction(), new CmdOsScriptAction(), };
 
@@ -751,6 +797,7 @@ namespace PluginCCS {
             itemsCmd = new CmdItems();
             updateOsScriptCmd = new CmdUpdateOsScript();
             downloadScriptCmd = new CmdDownloadScript();
+            convertCmd = new CmdConvertScriptData();
 
             Command.Register(tempBlockCmd);
             Command.Register(tempChunkCmd);
@@ -763,6 +810,7 @@ namespace PluginCCS {
             Command.Register(itemsCmd);
             Command.Register(updateOsScriptCmd);
             Command.Register(downloadScriptCmd);
+            Command.Register(convertCmd);
 
             foreach (Command cmd in cmds) { Command.Register(cmd); }
 
@@ -806,6 +854,7 @@ namespace PluginCCS {
             Command.Unregister(itemsCmd);
             Command.Unregister(updateOsScriptCmd);
             Command.Unregister(downloadScriptCmd);
+            Command.Unregister(convertCmd);
 
             foreach (Command cmd in cmds) { Command.Unregister(cmd); }
 
