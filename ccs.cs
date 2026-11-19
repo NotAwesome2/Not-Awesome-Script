@@ -4101,82 +4101,9 @@ namespace PluginCCS {
 
             public override string name { get { return "env"; } }
             public override void Behavior(ScriptRunner run) {
-                string message = run.args;
-                Player p = run.p;
-                if (message.CaselessEq("reset")) {
-                    p.SendCurrentEnv();
-                    return;
-                }
-
-                if (message.Length == 0) { run.Error("No args provided for env"); return; }
-                string[] args = message.SplitSpaces(2);
-                if (args.Length < 2) { run.Error("You must provide an argument for type of env property to change as well as value"); return; }
-                string prop = args[0];
-                string valueString = args[1];
-                byte? type = GetEnvColorType(prop);
-                if (type != null) {
-                    p.Session.SendSetEnvColor((byte)type, valueString);
-                    return;
-                }
-                if (prop.CaselessEq("weather")) {
-                    type = GetEnvWeatherType(valueString);
-                    if (type != null) { p.Session.SendSetWeather((byte)type); return; }
-                    run.Error("Env weather type \"{0}\" is not currently supported.", valueString);
-                    return;
-                }
-
-                EnvProp? envPropType = GetEnvMapProperty(prop);
-                if (envPropType != null) {
-                    if (envPropType == EnvProp.ExpFog) {
-                        bool yesno = false;
-                        if (CommandParser.GetBool(p, valueString, ref yesno)) {
-                            p.Send(Packet.EnvMapProperty((EnvProp)envPropType, yesno ? 1 : 0));
-                        } else {
-                            run.ErrorAbove();
-                        }
-                        return;
-                    }
-                    int value = 0;
-
-                    if (CommandParser.GetInt(p, valueString, "env int value", ref value)) {
-                        if (envPropType == EnvProp.CloudsSpeed) { value *= 256; }
-                        p.Send(Packet.EnvMapProperty((EnvProp)envPropType, value));
-                    } else {
-                        run.ErrorAbove();
-                    }
-                    return;
-                }
-
-
-                run.Error("Env property \"{0}\" is not currently supported.", prop);
-            }
-            static byte? GetEnvColorType(string type) {
-                if (type.CaselessEq("sky")) { return 0; }
-                if (type.CaselessEq("cloud")) { return 1; }
-                if (type.CaselessEq("clouds")) { return 1; }
-                if (type.CaselessEq("fog")) { return 2; }
-                if (type.CaselessEq("shadow")) { return 3; }
-                if (type.CaselessEq("sun")) { return 4; }
-                if (type.CaselessEq("skybox")) { return 5; }
-                if (type.CaselessEq("lavalight")) { return 6; }
-                if (type.CaselessEq("lamplight")) { return 7; }
-                return null;
-            }
-            static byte? GetEnvWeatherType(string type) {
-                if (type.CaselessEq("sun")) { return 0; }
-                if (type.CaselessEq("rain")) { return 1; }
-                if (type.CaselessEq("snow")) { return 2; }
-                return null;
-            }
-            static EnvProp? GetEnvMapProperty(string prop) {
-                if (prop.CaselessEq("maxfog")) { return EnvProp.MaxFog; }
-                if (prop.CaselessEq("expfog")) { return EnvProp.ExpFog; }
-                if (prop.CaselessEq("cloudsheight") || prop.CaselessEq("cloudheight")) { return EnvProp.CloudsLevel; }
-                if (prop.CaselessEq("cloudspeed") || prop.CaselessEq("cloudspeed")) { return EnvProp.CloudsSpeed; }
-                return null;
+                run.scriptData.env.ChangeEnv(run);
             }
         }
-
         public class MOTD : ScriptAction {
             public override Cat cat { get { return Cat.Player; } }
             public override string[] documentation { get { return new string[] {
@@ -5329,6 +5256,154 @@ namespace PluginCCS {
                 run.SetString(outBooleanPackageName, result ? "true" : "false");
             }
         }
+        public partial class ChangeTexture : ScriptAction {
+            public override Cat cat { get { return Cat.World; } }
+            public override string[] documentation { get { return new string[] {
+                "<url>",
+                "    Sends a texture for the player who runs the script",
+                "    If no url is provided, resets back to server-side texture.",
+            }; } }
+
+            public override string name { get { return "changetexture"; } }
+            public override void Behavior(ScriptRunner run) {
+                run.scriptData.env.ChangeTexture(run);
+            }
+        }
+    }
+
+    public class Env : IScriptDataComponent {
+
+        string[] colors;
+        Weather? weather;
+        int?[] props;
+
+        public Env() {
+            colors = new string[Enum.GetValues(typeof(EnvColor)).Length];
+            weather = null;
+            props = new int?[Enum.GetValues(typeof(EnvProp)).Length];
+        }
+        
+        public void UpdatePlayerReference(Player p) { }
+        public void Reset() {
+            for (int i = 0; i < colors.Length; i++) { colors[i] = null; }
+            weather = null;
+            for (int i = 0; i < props.Length; i++) { props[i] = null; }
+        }
+
+        //Bundled with Env class as env values are relevant if implementing support for older versions of texture change protocol
+        public void ChangeTexture(ScriptRunner run) {
+            Player p = run.p;
+            if (!p.Supports(CpeExt.EnvMapAspect, 2)) {
+                p.Message("&WScript tried to send you a texture pack, but your client does not support texture changes.");
+                return;
+            }
+            string url = run.cmdName;
+
+            //Reset to client default so as to not let other textures like mobs, gui, bleed through to new pack(???)
+            p.Send(Packet.EnvMapUrlV2("", p.hasCP437));
+            if (url == "") {
+                p.Send(Packet.EnvMapUrlV2(p.GetTextureUrl(), p.hasCP437));
+                return;
+            }
+            HttpUtil.FilterURL(ref url);
+            p.Send(Packet.EnvMapUrlV2(url, p.hasCP437));
+        }
+        public void ChangeEnv(ScriptRunner run) {
+            string message = run.args;
+            Player p = run.p;
+            if (message.CaselessEq("reset")) {
+                p.SendCurrentEnv();
+                return;
+            }
+
+            if (message.Length == 0) { run.Error("No args provided for env"); return; }
+            string[] args = message.SplitSpaces(2);
+            if (args.Length < 2) { run.Error("You must provide an argument for type of env property to change as well as value"); return; }
+            string prop = run.cmdName;
+            string valueString = run.cmdArgs;
+
+            //Handle color
+            EnvColor? colorType = GetEnvColorType(prop);
+            if (colorType != null) {
+                ColorDesc _;
+                if (!Colors.TryParseHex(valueString, out _)) {
+                    run.Error("env: Could not parse {0} hex color code \"{1}\".", colorType, valueString);
+                    return;
+                }
+                p.Session.SendSetEnvColor((byte)colorType, valueString);
+                colors[(byte)colorType] = valueString;
+                return;
+            }
+
+            //Handle weather
+            if (prop.CaselessEq("weather")) {
+                Weather? weather = GetEnvWeatherType(valueString);
+                if (weather != null) {
+                    p.Session.SendSetWeather((byte)weather);
+                    this.weather = weather;
+                    return;
+                }
+                run.Error("There is no weather type \"{0}\"", valueString);
+                return;
+            }
+
+
+            EnvProp? envPropType = GetEnvMapProperty(prop);
+            if (envPropType == null) {
+                run.Error("Env property \"{0}\" is not supported.", prop);
+                return;
+            }
+
+            int? value;
+            //Fog special case parses as a boolean
+            if (envPropType == EnvProp.ExpFog) {
+                bool yesno = false;
+                if (CommandParser.GetBool(p, valueString, ref yesno)) {
+                    value = yesno ? 1 : 0;
+                } else {
+                    run.ErrorAbove();
+                    return;
+                }
+            } else {
+                int HELPME = 0;
+                if (CommandParser.GetInt(p, valueString, "env int value", ref HELPME)) {
+                    value = HELPME;
+                } else {
+                    run.ErrorAbove();
+                    return;
+                }
+            }
+
+            if (envPropType == EnvProp.CloudsSpeed) { value *= 256; }
+            p.Send(Packet.EnvMapProperty((EnvProp)envPropType, (int)value));
+        }
+        enum EnvColor { Sky, Cloud, Fog, Shadow, Sun, Skybox, LavaLight, Lamplight }
+        static EnvColor? GetEnvColorType(string type) {
+            if (type.CaselessEq("sky"))       { return EnvColor.Sky; }
+            if (type.CaselessEq("cloud"))     { return EnvColor.Cloud; }
+            if (type.CaselessEq("clouds"))    { return EnvColor.Cloud; }
+            if (type.CaselessEq("fog"))       { return EnvColor.Fog; }
+            if (type.CaselessEq("shadow"))    { return EnvColor.Shadow; }
+            if (type.CaselessEq("sun"))       { return EnvColor.Sun; }
+            if (type.CaselessEq("skybox"))    { return EnvColor.Skybox; }
+            if (type.CaselessEq("lavalight")) { return EnvColor.LavaLight; }
+            if (type.CaselessEq("lamplight")) { return EnvColor.Lamplight; }
+            return null;
+        }
+        public enum Weather { Sun, Rain, Snow }
+        static Weather? GetEnvWeatherType(string type) {
+            if (type.CaselessEq("sun")) { return Weather.Sun; }
+            if (type.CaselessEq("rain")) { return Weather.Rain; }
+            if (type.CaselessEq("snow")) { return Weather.Snow; }
+            return null;
+        }
+        static EnvProp? GetEnvMapProperty(string prop) {
+            if (prop.CaselessEq("maxfog")) { return EnvProp.MaxFog; }
+            if (prop.CaselessEq("expfog")) { return EnvProp.ExpFog; }
+            if (prop.CaselessEq("cloudsheight") || prop.CaselessEq("cloudheight")) { return EnvProp.CloudsLevel; }
+            if (prop.CaselessEq("cloudspeed")) { return EnvProp.CloudsSpeed; }
+            return null;
+        }
     }
 
     public static class ReadOnlyPackages {
@@ -6049,7 +6124,7 @@ namespace PluginCCS {
             return data;
         }
     }
-    public class SevGroup {
+    public class SevGroup : IScriptDataComponent {
         public Sevent async;
         public Sevent sync;
         public SevGroup() { }
@@ -6065,7 +6140,9 @@ namespace PluginCCS {
         public void Reset() {
             async = null;
             sync = null;
+            data = null;
         }
+        public void UpdatePlayerReference(Player p) { }
 
         public object data = null;
     }
@@ -6252,6 +6329,17 @@ namespace PluginCCS {
             }
         }
     }
+
+    public interface IScriptDataComponent {
+        /// <summary>
+        /// IScriptDataComponent
+        /// </summary>
+        public void UpdatePlayerReference(Player p);
+        /// <summary>
+        /// IScriptDataComponent
+        /// </summary>
+        public void Reset();
+    }
     public class ScriptData {
 
         public static Dictionary<string, string> _GetPackages(Dictionary<string, string> values, object packagesLocker) {
@@ -6271,16 +6359,17 @@ namespace PluginCCS {
         public const string extrasKey = "ccsPlugin_ScriptData";
         
         public Player p;
+        List<IScriptDataComponent> components = new List<IScriptDataComponent>();
         public bool frozen = false;
         public string customMOTD = null;
         public Vec3S32? stareCoords = null;
         public ReplyData[] replies = new ReplyData[CmdReplyTwo.maxReplyCount];
 
-        public SevGroup clickEvents = new SevGroup();
-        public SevGroup chatEvents = new SevGroup();
-        public SevGroup zoneChangedEvents = new SevGroup();
-        public SevGroup coordChangedEvents = new SevGroup();
-        public SevGroup clientActionEvents = new SevGroup();
+        public SevGroup clickEvents;
+        public SevGroup chatEvents;
+        public SevGroup zoneChangedEvents;
+        public SevGroup coordChangedEvents;
+        public SevGroup clientActionEvents;
 
 
         public string prevModel = null;
@@ -6328,6 +6417,7 @@ namespace PluginCCS {
 
         public Hotkeys hotkeys;
         public PersistentAnnouncements persistentAnnouncements;
+        public Env env;
 
         private void SetRepliesNull() {
             for (int i = 0; i < replies.Length; i++) {
@@ -6346,9 +6436,16 @@ namespace PluginCCS {
         public ScriptData(Player p) {
             this.p = p;
             SetRepliesNull();
-            hotkeys = new Hotkeys(p);
 
-            persistentAnnouncements = new PersistentAnnouncements(p);
+            components.Add(clickEvents        = new SevGroup());
+            components.Add(chatEvents         = new SevGroup());
+            components.Add(zoneChangedEvents  = new SevGroup());
+            components.Add(coordChangedEvents = new SevGroup());
+            components.Add(clientActionEvents = new SevGroup());
+
+            components.Add(hotkeys = new Hotkeys(p));
+            components.Add(persistentAnnouncements = new PersistentAnnouncements(p));
+            components.Add(env = new Env());
 
             savedData = new SavedScriptData(p.name, packagesLocker);
         }
@@ -6358,13 +6455,11 @@ namespace PluginCCS {
         }
         public void UpdatePlayerReference(Player p) {
             this.p = p;
-            hotkeys.UpdatePlayerReference(p);
-            persistentAnnouncements.UpdatePlayerReference(p);
+            foreach (IScriptDataComponent comp in components) {
+                comp.UpdatePlayerReference(p);
+            }
         }
         public void OnPlayerSpawning() {
-
-            //p.Message("OnPlayerSpawning {0}", p.level.name);
-            //if (ScriptRunner.startLabel == ScriptRunner.LABEL_ON_JOIN) { return; }
 
             lock (activeScriptsLocker) {
                 for (int i = activeScripts.Count - 1; i >= 0; i--) {
@@ -6380,13 +6475,9 @@ namespace PluginCCS {
             debugging = false;
             debuggingDelay = 0;
 
-            clickEvents.Reset();
-            clientActionEvents.Reset();
-            chatEvents.Reset();
-            zoneChangedEvents.Reset();
-            coordChangedEvents.Reset();
-            coordChangedEvents.data = null;
-            persistentAnnouncements.Clear();
+            foreach (IScriptDataComponent comp in components) {
+                comp.Reset();
+            }
 
             ResetReplies();
             frozen = false;
@@ -6396,8 +6487,6 @@ namespace PluginCCS {
 
             prevModel = null;
             //No RevertSkin here since it's already done right before joining a level
-
-            hotkeys.OnPlayerSpawning();
             customMOTD = null;
         }
         public void RevertSkin(bool respawnEntity) {
@@ -6592,7 +6681,7 @@ namespace PluginCCS {
 
     }
 
-    public class PersistentAnnouncements {
+    public class PersistentAnnouncements : IScriptDataComponent {
 
         static Scheduler scheduler;
         static SchedulerTask task;
@@ -6641,7 +6730,7 @@ namespace PluginCCS {
         void SendAnnounce(int i) {
             p.SendCpeMessage((CpeMessageType)((int)CpeMessageType.Announcement + i), fields[i], ScriptRunner.CpeMessagePriority);
         }
-        public void Clear() {
+        public void Reset() {
             lock (locker) {
                 for (int i = 0; i < fields.Length; i++) {
                     fields[i] = "";
@@ -6651,7 +6740,7 @@ namespace PluginCCS {
         }
     }
 
-    public class Hotkeys {
+    public class Hotkeys : IScriptDataComponent {
 
         public static bool IsNumberKey(int keyCode) {
             return keyCode >= 2 && keyCode <= 11;
@@ -6904,7 +6993,7 @@ namespace PluginCCS {
             return null;
         }
 
-        public void OnPlayerSpawning() {
+        public void Reset() {
             UndefineAll();
             hotkeys.Clear();
             anyConflict = false;
