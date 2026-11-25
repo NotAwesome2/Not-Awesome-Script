@@ -828,7 +828,6 @@ namespace PluginCCS {
             OnPlayerMoveEvent.Register(OnPlayerMove, Priority.Low);
             OnPlayerClickEvent.Register(OnPlayerClick, Priority.Low);
             OnNotifyActionEvent.Register(OnNotifyAction, Priority.Normal);
-            OnNotifyPositionActionEvent.Register(OnNotifyPositionAction, Priority.Normal);
 
             foreach (Player pl in PlayerInfo.Online.Items) {
                 OnPlayerFinishConnecting(pl);
@@ -871,7 +870,6 @@ namespace PluginCCS {
             OnPlayerMoveEvent.Unregister(OnPlayerMove);
             OnPlayerClickEvent.Unregister(OnPlayerClick);
             OnNotifyActionEvent.Unregister(OnNotifyAction);
-            OnNotifyPositionActionEvent.Unregister(OnNotifyPositionAction);
 
             SaveAllPlayerData();
             scriptDataAtPlayer.Clear();
@@ -1059,14 +1057,8 @@ namespace PluginCCS {
             }
             data.coordChangedEvents.data = newCoords;
 
-            DoCoordChanged(p, data.coordChangedEvents.sync, next.FeetBlockCoords);
-            DoCoordChanged(p, data.coordChangedEvents.async, next.FeetBlockCoords);
-        }
-        static void DoCoordChanged(Player p, Sevent sevent, Vec3S32 coords) {
-            if (sevent == null || sevent.level != p.level) return;
-            bool repeatable = sevent.threadingType == Sevent.ThreadingType.Async;
-            ScriptRunner.PerformScriptOnNewThread(p, p.level, sevent.scriptName, sevent.scriptLabel, sevent.perms, repeatable,
-                sevent.GetCommandData(coords));
+            PerformSevent(p, data.coordChangedEvents.sync,  next.FeetBlockCoords, null);
+            PerformSevent(p, data.coordChangedEvents.async, next.FeetBlockCoords, null);
         }
 
         static void OnPlayerClick
@@ -1087,38 +1079,28 @@ namespace PluginCCS {
 
             TriggerContext ctx = new ClickContext(button, action, yaw, pitch, entity, x, y, z, face);
 
-            DoClick(p, data.clickEvents.sync, coords, ctx);
-            DoClick(p, data.clickEvents.async, coords, ctx);
-        }
-        static void DoClick(Player p, Sevent sevent, Vec3S32 coords, TriggerContext ctx) {
-            if (sevent == null) { return; }
-            bool repeatable = sevent.threadingType == Sevent.ThreadingType.Async;
-            ScriptRunner.PerformScriptOnNewThread(p, p.level, sevent.scriptName, sevent.scriptLabel, sevent.perms, repeatable,
-                sevent.GetCommandData(coords),
-                ctx);
+            PerformSevent(p, data.clickEvents.sync, coords, ctx);
+            PerformSevent(p, data.clickEvents.async, coords, ctx);
         }
 
+        static void OnNotifyAction(Player p, NotifyAction action) {
 
-        #region NotifyAction
-        static void OnNotifyAction(Player p, NotifyActionType type, short value) { HandleNotifyAction(p, type, value, 0, 0, 0); }
-        static void OnNotifyPositionAction(Player p, NotifyActionType type, ushort x, ushort y, ushort z) { HandleNotifyAction(p, type, 0, x, y, z); }
-        static void HandleNotifyAction(Player p, NotifyActionType type, short value, int x, int y, int z) {
             ScriptData data = GetScriptData(p);
             if (!data.clientActionEvents.active) { return; }
 
-            TriggerContext ctx = new ClientActionContext(type, value, x, y, z);
-            DoNotifyAction(p, data.clientActionEvents.sync, ctx);
-            DoNotifyAction(p, data.clientActionEvents.async, ctx);
+            TriggerContext ctx = new ClientActionContext(action);
+            PerformSevent(p, data.clientActionEvents.sync,  p.Pos.FeetBlockCoords, ctx);
+            PerformSevent(p, data.clientActionEvents.async, p.Pos.FeetBlockCoords, ctx);
         }
-        static void DoNotifyAction(Player p, Sevent sevent, TriggerContext ctx) {
-            if (sevent == null) { return; }
-            bool repeatable = sevent.threadingType == Sevent.ThreadingType.Async;
 
+        static void PerformSevent(Player p, Sevent sevent, Vec3S32 MBCoords, TriggerContext ctx) {
+            if (sevent == null || sevent.level != p.level) return;
+
+            bool repeatable = sevent.threadingType == Sevent.ThreadingType.Async;
             ScriptRunner.PerformScriptOnNewThread(
                 p, p.level, sevent.scriptName, sevent.scriptLabel, sevent.perms, repeatable,
-                sevent.GetCommandData(p.Pos.FeetBlockCoords), ctx);
+                sevent.GetCommandData(MBCoords), ctx);
         }
-        #endregion
     }
     public static class StringUtils {
 
@@ -6218,37 +6200,40 @@ namespace PluginCCS {
     public class ClientActionContext : TriggerContext {
         protected override string FieldPrefix { get { return "clientaction."; } }
 
-        public readonly NotifyActionType type;
-        public readonly short value;
-        public readonly int x, y, z;
-        public ClientActionContext(NotifyActionType type, short value, int x, int y, int z) {
-            this.type = type;
-            this.value = value;
-            this.x = x;
-            this.y = y;
-            this.z = z;
+        readonly NotifyAction action;
+        public ClientActionContext(NotifyAction action) {
+            this.action = action;
         }
         protected override string GetField(string field) {
-            if (field == "type") { return type.ToString(); }
-            if (field == "value") { return value.ToString(); }
+            if (field == "type") { return action.type.ToString(); }
 
-            Vec3S32 blockCoords = new Vec3S32(x, y, z);
-            if (field == "coords")  { return blockCoords.X + " " + blockCoords.Y + " " + blockCoords.Z; }
-            if (field == "x") { return blockCoords.X.ToString(); }
-            if (field == "y") { return blockCoords.Y.ToString(); }
-            if (field == "z") { return blockCoords.Z.ToString(); }
+            if (action.value is Position) {
+                Position pos = (Position)action.value;
 
-            //x y and z are block coords. Oops.
-            //if (field == "coordsprecise") { return x + " " + y + " " + z; }
-            //if (field == "px") { return x.ToString(); }
-            //if (field == "py") { return y.ToString(); }
-            //if (field == "pz") { return z.ToString(); }
-            //
-            //Vec3F32 blockCoordsDecimal = new Vec3F32(x / 32f, y / 32f, z / 32f);
-            //if (field == "coordsdecimal")  { return blockCoordsDecimal.X + " " + blockCoordsDecimal.Y + " " + blockCoordsDecimal.Z; }
-            //if (field == "dx") { return blockCoords.X.ToString(); }
-            //if (field == "dy") { return blockCoords.Y.ToString(); }
-            //if (field == "dz") { return blockCoords.Z.ToString(); }
+                Vec3S32 blockCoords = pos.FeetBlockCoords;
+                if (field == "coords") { return String.Format("{0} {1} {2}", blockCoords.X, blockCoords.Y, blockCoords.Z); }
+                if (field == "x") { return blockCoords.X.ToString(); }
+                if (field == "y") { return blockCoords.Y.ToString(); }
+                if (field == "z") { return blockCoords.Z.ToString(); }
+
+                int posY = pos.Y - Entities.CharacterHeight;
+                if (field == "coordsprecise") { return pos.X + " " + posY + " " + pos.Z; }
+                if (field == "px") { return pos.X.ToString(); }
+                if (field == "py") { return  posY.ToString(); }
+                if (field == "pz") { return pos.Z.ToString(); }
+
+                Vec3F32 blockCoordsDecimal = new Vec3F32(pos.X / 32f, posY / 32f, pos.Z / 32f);
+                if (field == "coordsdecimal") { return blockCoordsDecimal.X + " " + blockCoordsDecimal.Y + " " + blockCoordsDecimal.Z; }
+                if (field == "dx") { return blockCoords.X.ToString(); }
+                if (field == "dy") { return blockCoords.Y.ToString(); }
+                if (field == "dz") { return blockCoords.Z.ToString(); }
+                return null;
+            }
+
+            if (field == "value") {
+                return action.valueString;
+            }
+
             return null;
         }
     }
