@@ -4546,13 +4546,17 @@ namespace PluginCCS {
 
             public override string name { get { return "placeblock"; } }
 
-            static protected bool CanPlace(ScriptRunner run, BlockID block, Vec3S32 coords) {
+            static protected bool CanUse(ScriptRunner run, BlockID block) {
                 if (!MCGalaxy.Group.GuestRank.CanPlace[block]) {
                     string blockName = Block.GetName(run.p, block);
                     run.Error("Rank {0} &Sis not allowed to use block \"{1}\". Therefore, script cannot place it.",
                         MCGalaxy.Group.GuestRank.ColoredName, blockName);
                     return false;
                 }
+                return true;
+            }
+            static protected bool CanPlace(ScriptRunner run, BlockID block, Vec3S32 coords) {
+                if (!CanUse(run, block)) return false;
                 BlockID deleted = run.startingLevel.GetBlock((ushort)coords.X, (ushort)coords.Y, (ushort)coords.Z);
                 if (!MCGalaxy.Group.GuestRank.CanDelete[deleted]) {
                     string blockName = Block.GetName(run.p, deleted);
@@ -5308,7 +5312,7 @@ namespace PluginCCS {
                 run.SetString(outBooleanPackageName, result ? "true" : "false");
             }
         }
-        public partial class ChangeTexture : ScriptAction {
+        public class ChangeTexture : ScriptAction {
             public override Cat cat { get { return Cat.World; } }
             public override string[] documentation { get { return new string[] {
                 "<url>",
@@ -5321,6 +5325,33 @@ namespace PluginCCS {
                 run.scriptData.env.ChangeTexture(run);
             }
         }
+
+        public class SetHotbar : PlaceBlock {
+            public override Cat cat { get { return Cat.Player; } }
+            public override string[] documentation { get { return new string[] {
+                "[Block] [slot]",
+                "    Places [block] in the player's hotbar at [slot].",
+                "    [slot] may range from 0 to 9.",
+            }; } }
+            public override string name { get { return "sethotbar"; } }
+
+            public override void Behavior(ScriptRunner run) {
+                string[] bits = run.args.SplitSpaces();
+                if (bits.Length < 2) { run.Error("Not enough arguments for {0}", name); return; }
+
+                BlockID block;
+                byte slot = 0;
+
+                if (!CommandParser.GetBlock(run.p, bits[0], out block)) { run.ErrorAbove(); return; }
+                if (!CommandParser.GetByte(run.p, bits[1], "Hotbar slot", ref slot)) { run.ErrorAbove(); return; }
+                if (Block.IsPhysicsType(block)) { run.Error("Cannot place physics blocks in hotbar."); return; }
+
+                if (!CanUse(run, block)) return;
+                if (!run.p.Supports(CpeExt.SetHotbar)) return;
+                run.p.Send(Packet.SetHotbar(Block.ToRaw(block), (byte)slot, run.p.Session.hasExtBlocks));
+            }
+        }
+
     }
 
     public class Env : IScriptDataComponent {
