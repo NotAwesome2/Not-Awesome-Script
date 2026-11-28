@@ -1,9 +1,11 @@
 //pluginref __item.dll
 //pluginref _extralevelprops.dll
 //pluginref _na2lib.dll
+//pluginref _sqldata.dll
 
 //reference System.Core.dll
 //reference System.dll
+
 
 using System;
 using System.Collections.Generic;
@@ -498,7 +500,7 @@ namespace PluginCCS {
             //the script has to be ran as if from a message block
             CommandData cmdData = default(CommandData); cmdData.Context = CommandContext.MessageBlock;
 
-            ScriptRunner.PerformScript(p, p.level, replyData.scriptName, replyData.labelName, replyData.perms, false, cmdData);
+            new ScriptRunner(p, p.level, replyData.scriptName, replyData.labelName, replyData.perms, false, cmdData, null).Run();
         }
         public static void SetUpDone(Player p) {
             p.Message("&e(say a number to choose a response from the right →→)");
@@ -601,13 +603,14 @@ namespace PluginCCS {
         public override LevelPermission defaultRank { get { return LevelPermission.Admin; } }
 
         public override void Use(Player p, string message, CommandData data) {
-            string[] words = message.SplitSpaces();
-            if (words.Length < 2) { Help(p); return; }
-            Core.ConvertToSQL(p, words[0], words[1]);
+            //string[] words = message.SplitSpaces();
+            //if (words.Length < 2) { Help(p); return; }
+            //Core.ConvertToSQL(p, words[0], words[1], "FbRulesVersion");
+            Core.ConvertToSQL(p, "fbrulesversion.", "fbcommon", "FbRulesVersion");
         }
         public override void Help(Player p) {
-            p.Message("%T/{0} [package] [script]", name);
-            p.Message("%HConvert saved [package] to the SQL database.");
+            p.Message("%T/{0} ", name);
+            p.Message("%HLegacy command to convert data from script to sql database");
         }
     }
     public sealed class Core : Plugin {
@@ -679,9 +682,10 @@ namespace PluginCCS {
             }
         }
         /// <summary>
-        /// Retrieve package data from Script for an online or offline player
+        /// Retrieve package data from Script for an online or offline player.
+        /// Internal due to issues with plugin dependencies keeping cached versions of ccs.dll when this plugin is reloaded
         /// </summary>
-        public static string GetData(string playerName, string stringName, RunnerPerms perms, string scriptName) {
+        internal static string GetData(string playerName, string stringName, RunnerPerms perms, string scriptName) {
             CheckPlayerName(playerName);
             lock (scriptDataLocker) {
                 ScriptData sd;
@@ -693,8 +697,9 @@ namespace PluginCCS {
         }
         /// <summary>
         /// Set package data in Script for an online or offline player. Note that setting a non-saved variable on an offline player does nothing.
+        /// Internal due to issues with plugin dependencies keeping cached versions of ccs.dll when this plugin is reloaded
         /// </summary>
-        public static void SetData(string playerName, string stringName, string value, RunnerPerms perms, string scriptName) {
+        internal static void SetData(string playerName, string stringName, string value, RunnerPerms perms, string scriptName) {
             CheckPlayerName(playerName);
             lock (scriptDataLocker) {
                 ScriptData sd;
@@ -704,9 +709,13 @@ namespace PluginCCS {
                 new SavedScriptData(playerName).SetString(stringName, value, perms, scriptName);
             }
         }
-        internal static void ConvertToSQL(Player p, string stringName, string scriptName) {
+        internal static void ConvertToSQL(Player p, string stringName, string scriptName, string sqlColumnName) {
             int moved = 0;
-            lock(scriptDataLocker) {
+
+            SQLData.Register(sqlColumnName);
+
+
+            lock (scriptDataLocker) {
                 foreach (Player pl in PlayerInfo.Online.Items) {
                     ScriptData sd;
                     if (scriptDataAtPlayer.TryGetValue(pl.name, out sd)) {
@@ -722,11 +731,18 @@ namespace PluginCCS {
                     //p.Message(inv.Name);
                     //if (!Directory.Exists(SavedScriptData.savePath + inv.Name )) continue;
                     SavedScriptData data = new SavedScriptData(inv.Name);
-                    string package = data.GetString(stringName, RunnerPerms.Staff, scriptName);
-                    if (package == "") continue;
+                    string value = data.GetString(stringName, RunnerPerms.Staff, scriptName);
+                    if (value == "") continue;
+
+                    //if (inv.Name == "zoeyvinae+") {
+                        //p.Message("&e{0}, {1}", inv.Name, value);
+                        SQLData.Write(inv.Name, sqlColumnName, value);
+                        SetData(inv.Name, stringName, "", RunnerPerms.Staff, scriptName);
+                    //}
+
                     moved++;
                     if (moved < 20) {
-                        p.Message("{0}, {1}", inv.Name, package);
+                        p.Message("{0}, {1}", inv.Name, value);
                     }
                 }
             }
@@ -900,7 +916,7 @@ namespace PluginCCS {
                 return;
             }
 
-            ScriptRunner.PerformOnExit(p, p.level);
+            ScriptRunner.RunOnExit(p, p.level);
             SavePlayerData(p);
             scriptDataAtPlayer.Remove(p.name);
         }
@@ -914,10 +930,10 @@ namespace PluginCCS {
         /// </summary>
         public static void OnJoinedLevel(Player p, Level prevLevel, Level lvl, ref bool announce) {
             if (prevLevel == null) { return; }
-            ScriptRunner.PerformOnExit(p, prevLevel);
+            ScriptRunner.RunOnExit(p, prevLevel);
         }
         public static void OnJoiningLevel(Player p, Level lvl, ref bool canJoin) {
-            if (ScriptRunner.PerformAccessControl(p, lvl.name)) {
+            if (ScriptRunner.RunAccessControl(p, lvl.name)) {
                 canJoin = false;
                 lvl.AutoUnload();
             }
@@ -944,8 +960,8 @@ namespace PluginCCS {
                 data.OnPlayerSpawning(); //Reset script variables, cancel running scripts, etc
             }
 
-            //Perform the #onJoin label for this level if it exists
-            ScriptRunner.PerformOnJoin(p, p.level);
+            //run the #onJoin label for this level if it exists
+            ScriptRunner.RunOnJoin(p, p.level);
         }
         static void OnChangedZone(Player p) {
             ScriptData scriptData = GetScriptData(p);
@@ -953,18 +969,14 @@ namespace PluginCCS {
             Sevent sevent = scriptData.zoneChangedEvents.async;
             if (sevent.level != p.level) return;
 
-            string labelAndArgs;
+            List<string> runArgs = new List<string>();
             if (p.ZoneIn != null) {
-                labelAndArgs = sevent.scriptLabel + '|' + p.ZoneIn.Config.Name.Replace(ScriptRunner.runArgSpaceSubstitute, ScriptRunner.runArgUnderscorePreserver);
-            } else {
-                labelAndArgs = sevent.scriptLabel;
+                runArgs.Add(p.ZoneIn.Config.Name);
             }
+
             CommandData data = sevent.GetCommandData(p.Pos.FeetBlockCoords);
 
-            ScriptRunner.PerformScriptOnNewThread(
-                p, p.level, sevent.scriptName,
-                labelAndArgs,
-                sevent.perms, true, data);
+            new ScriptRunner(p, sevent.level, sevent.scriptName, sevent.scriptLabel, sevent.perms, true, data, runArgs).RunOnNewThread();
         }
         static void OnInfoSwap(string source, string dest) {
             string sourcePath = SavedScriptData.savePath + source;
@@ -992,12 +1004,10 @@ namespace PluginCCS {
             //If reply is used,don't run the rest of this junk
             if (CmdReplyTwo.HandlePlayerChat(p, message)) { return; }
 
-
             ScriptData scriptData = GetScriptData(p);
             if (!scriptData.chatEvents.active) { return; }
 
             Sevent sevent = scriptData.chatEvents.sync;
-
             if (sevent == null) { return; }
 
             ScriptActions.ChatEvent.ChatEventArgs args = (ScriptActions.ChatEvent.ChatEventArgs)sevent.arg;
@@ -1009,29 +1019,21 @@ namespace PluginCCS {
                 similarities[i] = StringUtils.CalculateSimilarity(message.StripPunctuation(), phrases[i].StripPunctuation());
             }
 
-            StringBuilder sb = new StringBuilder();
-
-            sb.Append(message.Replace(' ', '_')); //runArg1, message
+            List<string> runArgs = new List<string>() { message };
             foreach (double sim in similarities) {
-                sb.Append(ScriptRunner.pipeChar);
-                sb.Append(sim); //runArg2, 3, etc, similarity to 1st, 2nd, etc target phrase
+                runArgs.Add(sim.ToString());
             }
-            string runArgs = sb.ToString();
 
-            string cancelLogicLabelAndArgs = sevent.scriptLabel + '|' + runArgs;
-            string onChatLabelAndArgs = chatEventLabel + '|' + runArgs;
-
-            scriptData.SetString("cancelchat", "", sevent.perms, sevent.scriptName); //will not throw as package is not saved
+            scriptData.SetString("cancelchat", "", sevent.perms, sevent.scriptName);
 
             CommandData data = sevent.GetCommandData(p.Pos.FeetBlockCoords);
             Level level = p.level; //Cache level so it doesn't change between labels
-            ScriptRunner.PerformScript(p, level, sevent.scriptName, cancelLogicLabelAndArgs, sevent.perms, false, data);
 
-            if (scriptData.GetString("cancelchat", sevent.perms, sevent.scriptName).ToLower() == "true") { //will not throw as package is not saved
-                p.cancelchat = true;
-            }
+            new ScriptRunner(p, level, sevent.scriptName, sevent.scriptLabel, sevent.perms, false, data, runArgs).Run();
 
-            ScriptRunner.PerformScriptOnNewThread(p, level, sevent.scriptName, onChatLabelAndArgs, sevent.perms, false, data);
+            if (scriptData.GetString("cancelchat", sevent.perms, sevent.scriptName).ToLower() == "true") p.cancelchat = true;
+
+            new ScriptRunner(p, level, sevent.scriptName, chatEventLabel, sevent.perms, false, data, runArgs).RunOnNewThread();
         }
 
         static void OnPlayerCommand(Player p, string cmd, string message, CommandData data) {
@@ -1057,8 +1059,8 @@ namespace PluginCCS {
             }
             data.coordChangedEvents.data = newCoords;
 
-            PerformSevent(p, data.coordChangedEvents.sync,  next.FeetBlockCoords, null);
-            PerformSevent(p, data.coordChangedEvents.async, next.FeetBlockCoords, null);
+            RunSevent(p, data.coordChangedEvents.sync,  next.FeetBlockCoords, null);
+            RunSevent(p, data.coordChangedEvents.async, next.FeetBlockCoords, null);
         }
 
         static void OnPlayerClick
@@ -1079,8 +1081,8 @@ namespace PluginCCS {
 
             TriggerContext ctx = new ClickContext(button, action, yaw, pitch, entity, x, y, z, face);
 
-            PerformSevent(p, data.clickEvents.sync, coords, ctx);
-            PerformSevent(p, data.clickEvents.async, coords, ctx);
+            RunSevent(p, data.clickEvents.sync, coords, ctx);
+            RunSevent(p, data.clickEvents.async, coords, ctx);
         }
 
         static void OnNotifyAction(Player p, NotifyAction action) {
@@ -1089,17 +1091,22 @@ namespace PluginCCS {
             if (!data.clientActionEvents.active) { return; }
 
             TriggerContext ctx = new ClientActionContext(action);
-            PerformSevent(p, data.clientActionEvents.sync,  p.Pos.FeetBlockCoords, ctx);
-            PerformSevent(p, data.clientActionEvents.async, p.Pos.FeetBlockCoords, ctx);
+            RunSeventSynchronously(p, data.clientActionEvents.sync,  p.Pos.FeetBlockCoords, ctx, data.clientActionLocker);
+            RunSevent(p, data.clientActionEvents.async, p.Pos.FeetBlockCoords, ctx);
         }
 
-        static void PerformSevent(Player p, Sevent sevent, Vec3S32 MBCoords, TriggerContext ctx) {
+        static void RunSevent(Player p, Sevent sevent, Vec3S32 MBCoords, TriggerContext ctx) {
             if (sevent == null || sevent.level != p.level) return;
 
             bool repeatable = sevent.threadingType == Sevent.ThreadingType.Async;
-            ScriptRunner.PerformScriptOnNewThread(
-                p, p.level, sevent.scriptName, sevent.scriptLabel, sevent.perms, repeatable,
-                sevent.GetCommandData(MBCoords), ctx);
+            new ScriptRunner(p, sevent.level, sevent.scriptName, sevent.scriptLabel, sevent.perms, repeatable, sevent.GetCommandData(MBCoords), null, ctx).RunOnNewThread();
+        }
+        /// <summary>
+        /// The sevent to be run will entirely complete before the next one with the same locker will run. If multiple are queued while one is not finished, waits via thread locking
+        /// </summary>
+        static void RunSeventSynchronously(Player p, Sevent sevent, Vec3S32 MBCoords, TriggerContext ctx, object locker) {
+            if (sevent == null || sevent.level != p.level) return;
+            new ScriptRunner(p, sevent.level, sevent.scriptName, sevent.scriptLabel, sevent.perms, false, sevent.GetCommandData(MBCoords), null, ctx).RunSynchronously(locker);
         }
     }
     public static class StringUtils {
@@ -1250,9 +1257,13 @@ namespace PluginCCS {
                 scriptName = args[0];
             }
 
-            string startLabel = args[1 + argsOffset];
+            string startLabel;
+            List<string> runArgs;
+            ScriptRunner.UnsplitLabelAndRunArgs(args[1 + argsOffset], out startLabel, out runArgs, true);
+
             bool repeatable = (args.Length > 2 + argsOffset && args[2 + argsOffset] == "repeatable");
-            ScriptRunner.PerformScript(p, p.level, scriptName, startLabel, RunnerPerms.Staff, repeatable, data);
+
+            new ScriptRunner(p, p.level, scriptName, startLabel, RunnerPerms.Staff, repeatable, data, runArgs).Run();
         }
 
         public const string labelHelp = "%HLabels are case sensitive and must begin with #";
@@ -1291,10 +1302,14 @@ namespace PluginCCS {
             if (message.Length == 0) { Help(p); return; }
             string[] args = message.SplitSpaces();
             string scriptName = Script.OS_PREFIX + level.name;
-            string startLabel = args[0];
+
+            string startLabel;
+            List<string> runArgs;
+            ScriptRunner.UnsplitLabelAndRunArgs(args[0], out startLabel, out runArgs, true);
+
             bool repeatable = (args.Length > 1 && args[1] == "repeatable");
 
-            ScriptRunner.PerformScript(p, level, scriptName, startLabel, new RunnerPerms(level), repeatable, data);
+            new ScriptRunner(p, level, scriptName, startLabel, new RunnerPerms(level), repeatable, data, runArgs).Run();
         }
 
         public override void Help(Player p) {
@@ -1335,9 +1350,8 @@ namespace PluginCCS {
 
                 Script script = new Script(p, "TempScript", lines.ToArray());
 
-                ScriptRunner run = ScriptRunner.Create(p, level, script, GetPerms(level), data, false, "WhatAreWeDoingHere", new string[] { Label });
-                run.Run(Label, this);
-
+                ScriptRunner run = new ScriptRunner(p, level, script, Label, GetPerms(level), false, data, null);
+                run.Run();
             } catch (ArgumentException) {
 
             }
@@ -1894,44 +1908,6 @@ namespace PluginCCS {
         public string conditionArgs = "";
     }
 
-    //Constructor
-    public partial class ScriptRunner {
-
-        private ScriptRunner() { }
-
-        /// <summary>
-        /// Returns a new script runner to run on the given level, getting a script based on the given script name.
-        /// </summary>
-        public static ScriptRunner Create(Player p, Level level, string scriptName, RunnerPerms perms, CommandData data, bool repeatable, string thisBool, string[] runArgs, TriggerContext ctx = null) {
-
-            Script script = Script.Get(p, scriptName);
-            if (script == null) return null;
-
-            return Create(p, level, script, perms, data, repeatable, thisBool, runArgs, ctx);
-        }
-
-        /// <summary>
-        /// Returns a new script runner to run on the given level using the given script.
-        /// </summary>
-        public static ScriptRunner Create(Player p, Level level, Script script, RunnerPerms perms, CommandData data, bool repeatable, string thisBool, string[] runArgs, TriggerContext ctx = null) {
-            ScriptRunner runner = new ScriptRunner();
-
-            runner.script = script;
-            runner.p = p;
-            runner.scriptData = Core.GetScriptData(runner.p);
-            runner.startingLevel = level;
-            runner.scriptName = script.name;
-            runner.perms = perms;
-            runner.cmdData = data;
-            runner.repeatable = repeatable;
-            runner.thisBool = thisBool;
-            runner.runArgs = runArgs;
-            runner.ctx = ctx;
-            return runner;
-        }
-
-    }
-
 
 
     public class RunnerPerms {
@@ -2093,22 +2069,29 @@ namespace PluginCCS {
             return CpeMessageType.Normal;
         }
 
-        public Script script;
+        public readonly Script script;
+        public readonly ScriptData scriptData;
 
-        public Player p;
-        public ScriptData scriptData;
-        public Level startingLevel;
-        public string scriptName;
-        public string startLabel;
-        public RunnerPerms perms = null;
+        public readonly Player p;
+        public readonly Level startingLevel;
+        public readonly string scriptName;
+        public readonly string startLabel;
+        public readonly RunnerPerms perms = null;
+        public readonly bool repeatable;
+        public readonly CommandData cmdData;
+        public readonly TriggerContext ctx = null;
 
-        public bool repeatable;
+        /// <summary>
+        /// startLabel may differ from this if this script was spawned via newthread action
+        /// </summary>
+        public string originalStartLabel;
+
+        public readonly string thisBool;
+
         public bool allowMBrepeat;
-        public string thisBool;
         public readonly object delayThread = new object();
 
-        public CommandData cmdData;
-        public TriggerContext ctx = null;
+        public bool noDelay = false;
 
         public int actionIndex;
         public List<int> comebackToIndex = new List<int>();
@@ -2128,13 +2111,16 @@ namespace PluginCCS {
         public bool hasWebclient { get; private set; }
 
         public int amountOfCharsInLastMessage = 0;
-        public string[] runArgs;
+        /// <summary>
+        /// Should never be null
+        /// </summary>
+        public List<string> runArgs;
 
         bool _cancelled;
         public bool cancelled {
             get {
                 //If running on exit from a staff script, never cancel
-                if (perms.staffPermission && startLabel == LABEL_ON_EXIT) { return false; }
+                if (perms.staffPermission && originalStartLabel == LABEL_ON_EXIT) { return false; }
                 
                 //otherwise always cancel if disconnected
                 if (p.Socket.Disconnected) { return true; }
@@ -2231,14 +2217,15 @@ namespace PluginCCS {
                 DoCmdNoPermChecks(cmd, args);
             }
         }
-        public void DoNewThreadRunScript(ScriptRunner scriptRunner, string startLabel) {
+        public void DoNewThreadRunScript(ScriptRunner scriptRunner) {
+            scriptRunner.originalStartLabel = this.startLabel;
             Thread thread = new Thread(
                     () => {
                         try {
-                            scriptRunner.Run(startLabel, newThreadNestLevel + 1);
+                            scriptRunner._Run(newThreadNestLevel + 1);
                         } catch (Exception ex) {
                             Logger.LogError(ex);
-                            Error("An error occurred and newthread {0} could not be executed.", startLabel);
+                            Error("An error occurred and newthread {0} could not be executed.", scriptRunner.startLabel);
                         }
                     }
                 );
@@ -2281,30 +2268,22 @@ namespace PluginCCS {
             p.Send(packet);
         }
 
-        public void ResetRunArgs() {
-            runArgs = new string[] { runArgs[0] };
-        }
-        public void TryReplaceRunArgs(string[] newRunArgs, bool convertRunArgUnderscores) {
-            if (newRunArgs.Length < 2) { return; }
-
-
-            if (convertRunArgUnderscores) ReplaceUnderScoreWithSpaceInRunArgs(ref newRunArgs);
-
-            string originalStartLabel = runArgs[0];
-            runArgs = (string[])newRunArgs.Clone();
-            runArgs[0] = originalStartLabel;
-        }
-
-        public static string runArgSpaceSubstitute = "_";
         /// <summary>
-        /// If you need to include underscores in your runargs when performing script from code, you can replace them with this (em dash) and they will be converted to underscores in a final step
+        /// Takes merged string like #fbrulesBot|Alice|mellow_mood and splits it into string label List runArgs, which is null if no runArgs were specified.
+        /// If convertUnderscores is true, turns runArg underscores into spaces.
         /// </summary>
-        public static string runArgUnderscorePreserver = "—";
-        public static void ReplaceUnderScoreWithSpaceInRunArgs(ref string[] runArgs) {
-            for (int i = 0; i < runArgs.Length; i++) {
-                if (i == 0) { continue; } //do not replace underscores with spaces in startLabel which is always runArgs[0]
-                runArgs[i] = runArgs[i].Replace(runArgSpaceSubstitute, " ");
-                runArgs[i] = runArgs[i].Replace(runArgUnderscorePreserver, runArgSpaceSubstitute);
+        internal static void UnsplitLabelAndRunArgs(string merged, out string label, out List<string> runArgs, bool convertUnderscores) {
+            string[] bleh = merged.Split('|');
+            label = bleh[0];
+            if (bleh.Length == 1) {
+                runArgs = null;
+                return;
+            }
+            runArgs = new List<string>();
+            for (int i = 1; i < bleh.Length; i++) { runArgs.Add(bleh[i]); }
+
+            for (int i = 0; i < runArgs.Count; i++) {
+                runArgs[i] = runArgs[i].Replace("_", " ");
             }
         }
 
@@ -2351,21 +2330,49 @@ namespace PluginCCS {
         const string LABEL_ON_JOIN = "#onJoin";
         const string ACCESS_CONTROL = "#accessControl";
         readonly static string[] silentLabels = { LABEL_ON_EXIT, LABEL_ON_JOIN, ACCESS_CONTROL };
-        
+
 
         /// <summary>
-        /// When the level this script runs in is security-critical,
-        /// you must cache the level you check permissions for and pass it to this method rather than using p.level
+        /// Returns a new script runner which you can run using .Run or .RunOnNewThread
         /// </summary>
-        public static void PerformScript(Player p, Level level, string scriptName, string startLabel, RunnerPerms perms, bool repeatable, CommandData data, TriggerContext ctx = null) {
-            //pass in string arguments after label saparated by | characters
-            string[] runArgs = startLabel.Split('|');
-            startLabel = runArgs[0];
-            ReplaceUnderScoreWithSpaceInRunArgs(ref runArgs);
+        public ScriptRunner(Player p, Level level, object scriptNameOrInstance, string startLabel, RunnerPerms perms, bool repeatable, CommandData data, List<string> runArgs, TriggerContext ctx = null) {
+
+            Script script = null;
+            if (scriptNameOrInstance is string) {
+                script = Script.Get(p, (string)scriptNameOrInstance);
+            } else if (scriptNameOrInstance is Script) {
+                script = (Script)scriptNameOrInstance;
+            }
+
+            this.script = script;
+            this.p = p;
+            this.scriptData = Core.GetScriptData(p);
+            this.startingLevel = level;
+            this.scriptName = script.name;
+            this.perms = perms;
+            this.repeatable = repeatable;
+            this.cmdData = data;
+
+            if (runArgs == null) {
+                runArgs = new List<string>();
+            }
+            this.runArgs = runArgs;
+            this.ctx = ctx;
+
+            this.originalStartLabel = startLabel;
+            this.startLabel = startLabel;
+            this.thisBool = "RunningScript" + script.name + startLabel;
+        }
+
+        /// <summary>
+        /// Runs script single-threaded, potentially failing if thisBool is currently active or if script is null
+        /// </summary>
+        public void Run() {
+            if (script == null) return;
 
             string thisBool;
             lock (thisBoolLocker) {
-                thisBool = "RunningScript" + scriptName + startLabel;
+                thisBool = "RunningScript" + scriptName + originalStartLabel;
                 if (!repeatable && p.Extras.GetBoolean(thisBool)) {
                     //p.Message("can't repeat while running");
                     return;
@@ -2374,59 +2381,67 @@ namespace PluginCCS {
             }
 
             try {
-                ScriptRunner scriptRunner = Create(p, level, scriptName, perms, data, repeatable, thisBool, runArgs, ctx);
-                if (scriptRunner != null) {
-                    scriptRunner.Run(startLabel);
-                }
+                _Run();
             } finally {
                 if (!repeatable) p.Extras[thisBool] = false;
             }
         }
-        public static void PerformScriptOnNewThread(Player p, Level level, string scriptName, string startLabel, RunnerPerms perms, bool repeatable, CommandData data, TriggerContext ctx = null) {
+        public void RunOnNewThread() {
+            if (script == null) return;
+
             Thread thread = new Thread(
                     () => {
                         try {
-                            PerformScript(p, level, scriptName, startLabel, perms, repeatable, data, ctx);
+                            Run();
                         } catch (Exception ex) {
                             Logger.LogError(ex);
                             p.Message("&WAn error occurred: {0}", ex.Message);
                         }
                     }
                 );
-            thread.Name = "MCG_RunscriptNewThread";
+            thread.Name = "MCG_RunscriptThread";
             thread.IsBackground = true;
             thread.Start();
         }
+        public void RunSynchronously(object locker) {
+            noDelay = true;
+            lock (locker) {
+                Run();
+            }
+        }
 
         /// <summary>
-        /// Tries to perform #accessControl, single-threaded. Returns true if access was denied.
+        /// Tries to run #accessControl, single-threaded. Returns true if access was denied.
         /// </summary>
-        public static bool PerformAccessControl(Player p, string levelName) {
+        public static bool RunAccessControl(Player p, string levelName) {
             string filePath = Script.FullPath(levelName);
             if (!File.Exists(filePath)) { return false; }
 
             ScriptData scriptData = Core.GetScriptData(p);
             scriptData.SetString("denyAccess", "", RunnerPerms.Staff, levelName); //will not throw as package is not saved
-            PerformScript(p, p.level, levelName, ACCESS_CONTROL, RunnerPerms.Staff, false, CommandData());
+
+            new ScriptRunner(p, p.level, levelName, ACCESS_CONTROL, RunnerPerms.Staff, false, CommandData(), null).Run();
 
             return scriptData.GetString("denyAccess", RunnerPerms.Staff, levelName).CaselessEq("true"); //will not throw as package is not saved
         }
         /// <summary>
-        /// Tries to perform #onExit for the given level, single-threaded
+        /// Tries to run #onExit for the given level, single-threaded
         /// </summary>
-        public static void PerformOnExit(Player p, Level level) {
+        public static void RunOnExit(Player p, Level level) {
             string scriptName = level.GetExtraPropString(Core.inputProp, level.name);
             string filePath = Script.FullPath(scriptName);
             if (!File.Exists(filePath)) {
                 return;
             }
-            PerformScript(p, level, scriptName, LABEL_ON_EXIT, RunnerPerms.Staff, false, CommandData());
+
+            new ScriptRunner(p, level, scriptName, LABEL_ON_EXIT, RunnerPerms.Staff, false, CommandData(), null).Run();
+
             //Single-threaded because we need this to finish before the script variables get reset when player spawning is called
         }
         /// <summary>
-        /// Tries to perform #onJoin for the given level on a new thread
+        /// Tries to run #onJoin for the given level on a new thread
         /// </summary>
-        public static void PerformOnJoin(Player p, Level level) {
+        public static void RunOnJoin(Player p, Level level) {
             string filepath;
             string scriptName;
             RunnerPerms perms;
@@ -2442,14 +2457,7 @@ namespace PluginCCS {
             if (!File.Exists(filepath)) { return; }
 
             //Run on new thread to prevent "lagging" the player from script actions/delays.
-            PerformScriptOnNewThread(p, level, scriptName, LABEL_ON_JOIN, perms, false, CommandData());
-        }
-
-        /// <summary>
-        /// For use in CmdScriptAction. Is there a better way to do this?
-        /// </summary>
-        public void Run(string startLabel, CmdScriptAction instance) {
-            Run(startLabel, 1);
+            new ScriptRunner(p, level, scriptName, LABEL_ON_JOIN, perms, false, CommandData(), null).RunOnNewThread();
         }
         
         void CheckClientName() {
@@ -2466,9 +2474,10 @@ namespace PluginCCS {
             }
         }
 
-        void Run(string startLabel, int newThreadNestLevel = 1) {
-            this.startLabel = startLabel;
-
+        /// <summary>
+        /// Runs the script without checking if script is null and without setting/checking thisBool
+        /// </summary>
+        void _Run(int newThreadNestLevel = 1) {
             actionCounter = 0;
             this.newThreadNestLevel = newThreadNestLevel;
 
@@ -2729,8 +2738,13 @@ namespace PluginCCS {
             if (stringName.Length > 6 && stringName.CaselessStarts("runArg")) {
                 int runArgIndex;
                 if (!NumberParser.TryParseInt(stringName.Substring(6), out runArgIndex)) { goto fuckyou; }
-
-                if (runArgIndex < runArgs.Length) { return runArgs[runArgIndex]; }
+                if (runArgIndex == 0) { return originalStartLabel; }
+                runArgIndex--; //RunArgs are 1-indexed by runArgs[] is 0-indexed; convert
+                if (runArgIndex < 0) {
+                    Error("runArg cannot be negative (got \"{0}\")", runArgIndex+1);
+                    return "";
+                }
+                if (runArgIndex < runArgs.Count) { return runArgs[runArgIndex]; }
             }
         fuckyou:
 
@@ -3249,6 +3263,10 @@ namespace PluginCCS {
             public override string name { get { return "delay"; } }
 
             public override void Behavior(ScriptRunner run) {
+                if (run.noDelay) {
+                    run.Error("Delay is not allowed in the context this script has been ran from.");
+                    return;
+                }
                 int delay;
                 if (!GetIntRawOrVal(run, run.cmdName, out delay)) { return; }
                 //Thread.Sleep(delay);
@@ -3271,11 +3289,16 @@ namespace PluginCCS {
             public override string name { get { return "jump"; } }
 
             public override void Behavior(ScriptRunner run) {
-                string[] newRunArgs = run.args.Split(ScriptRunner.pipeChar);
-                run.TryReplaceRunArgs(newRunArgs, run.curLine.uses.convertRunArgUnderscores);
+                string jumpLabel;
+                List<string> newRunArgs;
+                ScriptRunner.UnsplitLabelAndRunArgs(run.args, out jumpLabel, out newRunArgs, run.curLine.uses.convertRunArgUnderscores);
+                if (newRunArgs != null) {
+                    run.runArgs = new List<string>(newRunArgs);
+                    //Replace cur scriptrunner's runArgs with the ones specified from the jump args
+                }
 
-                if (!run.script.GetLabel(newRunArgs[0], out run.actionIndex)) {
-                    run.Error("Unknown label \"" + newRunArgs[0] + "\".");
+                if (!run.script.GetLabel(jumpLabel, out run.actionIndex)) {
+                    run.Error("Unknown label \"" + jumpLabel + "\".");
                     run.p.Message(CmdScript.labelHelp);
                 }
             }
@@ -3329,22 +3352,20 @@ namespace PluginCCS {
                     return;
                 }
 
-                string[] newThreadRunArgs = run.args.Split(ScriptRunner.pipeChar);
-                string newThreadLabel = newThreadRunArgs[0];
-                if (newThreadRunArgs.Length == 1) {
+                string newThreadLabel;
+                List<string> newThreadRunArgs;
+                ScriptRunner.UnsplitLabelAndRunArgs(run.args, out newThreadLabel, out newThreadRunArgs, run.curLine.uses.convertRunArgUnderscores);
+
+                if (newThreadRunArgs == null) {
                     //no new runArgs were specified
-                    newThreadRunArgs = (string[])run.runArgs.Clone(); //clone it so changing args in newthread doesn't change them in this script, yikes
-                } else {
-                    //they specified new runArgs
-                    newThreadRunArgs[0] = run.runArgs[0]; //preserve starting label from original script instance
-                    //Don't do this anymore, allow underscores in runargs
-                    //ScriptRunner.ReplaceUnderScoreWithSpaceInRunArgs(ref newThreadRunArgs);
+                    newThreadRunArgs = new List<string>(run.runArgs); //clone it so changing args in newthread doesn't change them in this script, yikes
                 }
 
                 if (!run.script.HasLabel(newThreadLabel)) { run.Error("Unknown newthread label \"" + newThreadLabel + "\"."); return; }
-                ScriptRunner scriptRunner = ScriptRunner.Create(run.p, run.startingLevel, run.scriptName, run.perms, run.cmdData, run.repeatable, run.thisBool, newThreadRunArgs);
-                if (scriptRunner == null) { run.Error("Could not compile script or could not create script runner instance for newthread"); return; }
-                run.DoNewThreadRunScript(scriptRunner, newThreadLabel);
+
+                ScriptRunner scriptRunner = new ScriptRunner(run.p, run.startingLevel, run.scriptName, newThreadLabel, run.perms, run.repeatable, run.cmdData, newThreadRunArgs, run.ctx);
+                if (scriptRunner.script == null) { run.Error("Could not compile script or could not create script runner instance for newthread"); return; }
+                run.DoNewThreadRunScript(scriptRunner);
             }
         }
         public class Quit : ScriptAction {
@@ -3365,7 +3386,7 @@ namespace PluginCCS {
                 run.actionIndex = run.comebackToIndex[run.comebackToIndex.Count - 1];
                 run.comebackToIndex.RemoveAt(run.comebackToIndex.Count - 1);
 
-                if (run.curLine.uses.quitResetsRunArgs) { run.ResetRunArgs(); }
+                if (run.curLine.uses.quitResetsRunArgs) { run.runArgs = new List<string>(); }
             }
         }
         public class Terminate : ScriptAction {
@@ -6012,29 +6033,37 @@ namespace PluginCCS {
                 "        Respawned",
                 "        SpawnUpdated",
                 "        TexturePackChanged",
-                "        TexturePromptResponded",
+                "        TexturePackPromptResponse",
                 "        ThirdPersonChanged",
-                "    clientaction.value",
-                "        When applicable, contains data related to the action. For example, the ID of the block that was selected.",
+                "        HotbarIndexChanged",
+                "    clientaction.value will depend on the clientaction.type",
+                "        BlockListSelected - the ID of the block the player selected from the block menu.",
+                "        BlockListToggled - \"True\" if the block list was opened, \"False\" if it was closed.",
+                "        LevelSaved - no value.",
+                "        Respawned - no value. Coordinates are retrieved by other names, specified below.",
+                "        SpawnUpdated - no value. Coordinates are retrieved by other names, specified below.",
+                "        TexturePackChanged - \"Failure\", \"FromServer\", \"FromUser\"",
+                "        TexturePackPromptResponse - \"Opened\", \"Accepted\", or \"Denied\"",
+                "        ThirdPersonChanged - \"FirstPerson\", \"ThirdPerson\", or \"FrontFacingThirdPerson\"",
+                "        HotbarIndexChanged - a pair of numbers separated by a space: the hotbar number (player may switch between multiple hotbars) and the hotbar's current slot.",
                 "    clientaction.coords",
                 "        When applicable, contains the block coordinates of the action.",
                 "    clientaction.x",
                 "    clientaction.y",
                 "    clientaction.z",
-                //We don't actually get anything other than block coords here
-                //"        Same as above, but split into individual axes.",
-                //"    clientaction.coordsprecise",
-                //"        When applicable, contains the precise coordinates of the action (integer 32-per block, like for /tpp).",
-                //"    clientaction.pX",
-                //"    clientaction.pY",
-                //"    clientaction.pZ",
-                //"        Same as above, but split into individual axes.",
-                //"    clientaction.coordsdecimal",
-                //"        When applicable, contains the block coordinates of the action (decimal values, like for /tempbot add).",
-                //"    clientaction.dX",
-                //"    clientaction.dY",
-                //"    clientaction.dZ",
-                //"        Same as above, but split into individual axes.",
+                "        Same as above, but split into individual axes.",
+                "    clientaction.coordsprecise",
+                "        When applicable, contains the precise coordinates of the action (integer 32-per block, like for /tpp).",
+                "    clientaction.pX",
+                "    clientaction.pY",
+                "    clientaction.pZ",
+                "        Same as above, but split into individual axes.",
+                "    clientaction.coordsdecimal",
+                "        When applicable, contains the block coordinates of the action (decimal values, like for /tempbot add).",
+                "    clientaction.dX",
+                "    clientaction.dY",
+                "    clientaction.dZ",
+                "        Same as above, but split into individual axes.",
             };
 
             public override List<string> Body() {
@@ -6207,7 +6236,12 @@ namespace PluginCCS {
         protected override string GetField(string field) {
             if (field == "type") { return action.type.ToString(); }
 
+
+
             if (action.value is Position) {
+                if (field == "value") {
+                    return "";
+                }
                 Position pos = (Position)action.value;
 
                 Vec3S32 blockCoords = pos.FeetBlockCoords;
@@ -6231,6 +6265,10 @@ namespace PluginCCS {
             }
 
             if (field == "value") {
+                if (action is NotifyActionBlockListSelected) {
+                    NotifyActionBlockListSelected sel = (NotifyActionBlockListSelected)action;
+                    return Block.ToRaw(sel.selectedBlock).ToString();
+                }
                 return action.valueString;
             }
 
@@ -6403,6 +6441,8 @@ namespace PluginCCS {
         public SevGroup chatEvents;
         public SevGroup zoneChangedEvents;
         public SevGroup coordChangedEvents;
+
+        public readonly object clientActionLocker = new object();
         public SevGroup clientActionEvents;
 
 
