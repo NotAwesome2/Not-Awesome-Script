@@ -2282,8 +2282,10 @@ namespace PluginCCS {
             runArgs = new List<string>();
             for (int i = 1; i < bleh.Length; i++) { runArgs.Add(bleh[i]); }
 
-            for (int i = 0; i < runArgs.Count; i++) {
-                runArgs[i] = runArgs[i].Replace("_", " ");
+            if (convertUnderscores) {
+                for (int i = 0; i < runArgs.Count; i++) {
+                    runArgs[i] = runArgs[i].Replace("_", " ");
+                }
             }
         }
 
