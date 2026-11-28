@@ -2074,7 +2074,6 @@ namespace PluginCCS {
 
         public readonly Player p;
         public readonly Level startingLevel;
-        public readonly string scriptName;
         public readonly string startLabel;
         public readonly RunnerPerms perms = null;
         public readonly bool repeatable;
@@ -2302,7 +2301,7 @@ namespace PluginCCS {
             string labelName = replyBits[2];
 
             //replyNum is from 1-6 but replies is indexed from 0-5
-            scriptData.replies[replyNum - 1] = new ReplyData(scriptName, labelName, perms, notifyPlayer);
+            scriptData.replies[replyNum - 1] = new ReplyData(script.name, labelName, perms, notifyPlayer);
 
             CpeMessageType type = CmdReplyTwo.GetReplyMessageType(replyNum);
             p.SendCpeMessage(type, "%f[" + replyNum + "] " + replyMessage, CmdReplyTwo.replyPriority);
@@ -2350,7 +2349,6 @@ namespace PluginCCS {
             this.p = p;
             this.scriptData = Core.GetScriptData(p);
             this.startingLevel = level;
-            this.scriptName = script.name;
             this.perms = perms;
             this.repeatable = repeatable;
             this.cmdData = data;
@@ -2363,7 +2361,7 @@ namespace PluginCCS {
 
             this.originalStartLabel = startLabel;
             this.startLabel = startLabel;
-            this.thisBool = "RunningScript" + script.name + startLabel;
+            this.thisBool = this.script == null ? null : "RunningScript" + this.script.name + startLabel;
         }
 
         /// <summary>
@@ -2374,7 +2372,7 @@ namespace PluginCCS {
 
             string thisBool;
             lock (thisBoolLocker) {
-                thisBool = "RunningScript" + scriptName + originalStartLabel;
+                thisBool = "RunningScript" + script.name + originalStartLabel;
                 if (!repeatable && p.Extras.GetBoolean(thisBool)) {
                     //p.Message("can't repeat while running");
                     return;
@@ -2517,7 +2515,7 @@ namespace PluginCCS {
             SetString("msgdelaymultiplier", "50");
 
             if (scriptData.debugging) {
-                p.Message("&lDebug: &6starting {0} at {1}", scriptName, startLabel);
+                p.Message("&lDebug: &6starting {0} at {1}", script.name, startLabel);
             }
 
             ScriptLine lastLine;
@@ -2759,7 +2757,7 @@ namespace PluginCCS {
             if (rop != null) { return rop.Getter(this); }
 
             try {
-                return scriptData.GetString(stringName, perms, scriptName); //throw handled :)
+                return scriptData.GetString(stringName, perms, script.name); //throw handled :)
             } catch (InvalidOperationException e) {
                 Error(e.Message);
                 return "";
@@ -2775,7 +2773,7 @@ namespace PluginCCS {
             if (rop != null) { Error("You cannot set a value to the preset package \"{0}\" because it is read only", rop.GetType().Name); return; }
 
             try {
-                scriptData.SetString(stringName, value, perms, scriptName); //throw handled :)
+                scriptData.SetString(stringName, value, perms, script.name); //throw handled :)
             } catch (InvalidOperationException e) {
                 Error(e.Message);
             }
@@ -2849,7 +2847,7 @@ namespace PluginCCS {
         void _Error(string reason) {
             p.Message("----------------");
             p.Message("&WA script error has occurred");
-            p.Message("&WOrigin: &S{0} {1}", scriptName, startLabel);
+            p.Message("&WOrigin: &S{0} {1}", script.name, startLabel);
             p.Message("&WCulprit: &S{0} at line {1}", curLine.scriptName, curLine.lineNumber);
             p.Message("&WReason: &S{0}", reason);
             ScriptActions.Terminate.Do(this);
@@ -3365,7 +3363,7 @@ namespace PluginCCS {
 
                 if (!run.script.HasLabel(newThreadLabel)) { run.Error("Unknown newthread label \"" + newThreadLabel + "\"."); return; }
 
-                ScriptRunner scriptRunner = new ScriptRunner(run.p, run.startingLevel, run.scriptName, newThreadLabel, run.perms, run.repeatable, run.cmdData, newThreadRunArgs, run.ctx);
+                ScriptRunner scriptRunner = new ScriptRunner(run.p, run.startingLevel, run.script.name, newThreadLabel, run.perms, run.repeatable, run.cmdData, newThreadRunArgs, run.ctx);
                 if (scriptRunner.script == null) { run.Error("Could not compile script or could not create script runner instance for newthread"); return; }
                 run.DoNewThreadRunScript(scriptRunner);
             }
@@ -3928,7 +3926,7 @@ namespace PluginCCS {
                 foreach (string package in packages) {
                     string value = run.GetString(package);
                     try {
-                        string validatedPackage = ScriptData.ValidateStringName(package, run.perms, run.scriptName, out saved); //throw handled :)
+                        string validatedPackage = ScriptData.ValidateStringName(package, run.perms, run.script.name, out saved); //throw handled :)
                         DisplayValue(run.p, validatedPackage, value);
                     } catch (InvalidOperationException e) {
                         //run.Error(e.Message); //Don't want this as run.GetString already provides feedback
@@ -4033,7 +4031,7 @@ namespace PluginCCS {
                 if (run.cmdName.CaselessStarts("saved")) {
                     if (!run.perms.canSaveAny) { run.Error("This script has no permission to edit saved packages"); return; }
                     try {
-                        run.scriptData.ResetSavedStrings(run.scriptName, run.cmdArgs);
+                        run.scriptData.ResetSavedStrings(run.script.name, run.cmdArgs);
                     } catch (ArgumentException e) {
                         run.Error(e.Message);
                     }
@@ -5003,7 +5001,7 @@ namespace PluginCCS {
                     object arg = null;
                     if (!ParseArg(run, stringArg, ref arg)) { return; }
 
-                    Sevent sevent = new Sevent(run.startingLevel, run.perms, run.scriptName, label, async, arg);
+                    Sevent sevent = new Sevent(run.startingLevel, run.perms, run.script.name, label, async, arg);
                     GetSevGroup(run).Register(sevent, async);
                     return;
                 }
