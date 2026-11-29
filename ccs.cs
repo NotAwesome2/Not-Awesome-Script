@@ -5544,13 +5544,21 @@ namespace PluginCCS {
         public abstract class ReadOnlyPackage {
             //Not readonly bc would need to spam constructors in every child class
             public string name;
+            /// <summary>
+            /// Name of the package as it appears in docs; overload to specify sub fields
+            /// </summary>
+            public virtual string DocName { get { return name; } }
             public abstract string desc { get; }
             public virtual string[] descLines { get { return new string[] { desc }; } }
             public abstract string Getter(ScriptRunner run);
             public virtual string Getter(ScriptRunner run, string field) {
                 run.Error("Error trying to read preset package \"{0}.{1}\": {2} does not support period-separated fields.",
-                    name.ToLower(), field.ToLower(), name);
-                return null;
+                    name, field, name);
+                return "";
+            }
+            public void FieldError(ScriptRunner run, string field, string reason, params string[] args) {
+                string prefix = String.Format("Error trying to read preset package \"{0}.{1}\": ", name, field);
+                run.Error(prefix+reason, args);
             }
         }
 
@@ -5752,6 +5760,30 @@ namespace PluginCCS {
             public override string desc { get { return "The value of pi."; } }
             public override string Getter(ScriptRunner run){
                 return Math.PI.ToString();
+            }
+        }
+
+        public class Keybind : ReadOnlyPackage {
+            public override string DocName { get { return name + ".[key]"; } } 
+            public override string desc { get { return null; } }
+            public override string[] descLines { get { return new string[] {
+                "Returns the name of the [key] the player must press to trigger a hotkey registered via definehotkey.",
+                "This is useful to display accurate key names to the player when they have used /keybind to personalize their keys.",
+                "For instance, if the player has bound RETURN to NUMPADENTER, keybind.return has the value of \"NUMPADENTER\"",
+                "You may find the list of keys here: "+Core.KeyCodeDocsURL,
+            }; } }
+            public override string Getter(ScriptRunner run) { return null; }
+            public override string Getter(ScriptRunner run, string field) {
+                string fieldKeyName;
+                int fieldKeyCode;
+                Hotkeys.GetKeyCode(field, out fieldKeyName, out fieldKeyCode);
+                if (fieldKeyName == null) {
+                    FieldError(run, field, "There is no keycode named \"{0}\"", field);
+                    return "";
+                }
+
+                int reboundKeyCode = run.scriptData.hotkeys.keybinds.Filter(fieldKeyCode);
+                return Hotkeys.GetKeyName(reboundKeyCode);
             }
         }
     }
@@ -6026,7 +6058,7 @@ namespace PluginCCS {
                     KeyValuePair<string, ReadOnlyPackages.ReadOnlyPackage> pair = pairs[i];
                     string[] nextDesc = (i < pairs.Count-1) ? pairs[i + 1].Value.descLines : null;
 
-                    body.Add(pair.Value.GetType().Name);
+                    body.Add(pair.Value.DocName);
                     if (nextDesc == null || !DescsSame(pair.Value.descLines, nextDesc)) {
                         foreach (string line in pair.Value.descLines) {
                             body.Add("    " + line);
@@ -7041,6 +7073,11 @@ namespace PluginCCS {
             { "SLEEP",        223 }
         };
 
+        public static void GetKeyCode(string search, out string name, out int keyCode) {
+            search = search.ToUpper();
+            if (!keyCodes.TryGetValue(search, out keyCode)) { name = null; keyCode = -1; return; }
+            name = search;
+        }
         public static string GetKeyName(int keyCode) {
             foreach (var pair in keyCodes) {
                 if (pair.Value == keyCode) { return pair.Key; }
