@@ -2746,15 +2746,25 @@ namespace PluginCCS {
                 }
                 if (runArgIndex < runArgs.Count) { return runArgs[runArgIndex]; }
             }
-        fuckyou:
+            fuckyou:
 
             if (ctx != null) {
                 string got = ctx.GetValue(this, stringName);
                 if (got != null) return got;
             }
 
-            ReadOnlyPackages.ReadOnlyPackage rop = ReadOnlyPackages.GetReadOnlyPackage(this, stringName);
-            if (rop != null) { return rop.Getter(this); }
+
+            string clas = null;
+            string field = null;
+            ReadOnlyPackages.ReadOnlyPackage rop;
+            if (ReadOnlyPackages.GetField(stringName, ref clas, ref field)) {
+                rop = ReadOnlyPackages.GetReadOnlyPackage(this, clas);
+                if (rop != null) return rop.Getter(this, field);
+            } else {
+                rop = ReadOnlyPackages.GetReadOnlyPackage(this, stringName);
+                if (rop != null) return rop.Getter(this);
+            }
+
 
             try {
                 return scriptData.GetString(stringName, perms, script.name); //throw handled :)
@@ -2769,7 +2779,14 @@ namespace PluginCCS {
                 return;
             }
 
-            ReadOnlyPackages.ReadOnlyPackage rop = ReadOnlyPackages.GetReadOnlyPackage(this, stringName);
+            string clas = null;
+            string field = null;
+            ReadOnlyPackages.ReadOnlyPackage rop;
+            if (ReadOnlyPackages.GetField(stringName, ref clas, ref field)) {
+                rop = ReadOnlyPackages.GetReadOnlyPackage(this, clas);
+            } else {
+                rop = ReadOnlyPackages.GetReadOnlyPackage(this, stringName);
+            }
             if (rop != null) { Error("You cannot set a value to the preset package \"{0}\" because it is read only", rop.GetType().Name); return; }
 
             try {
@@ -5500,6 +5517,7 @@ namespace PluginCCS {
                 ReadOnlyPackage readonlyPackage;
                 try {
                     readonlyPackage = (ReadOnlyPackage)Activator.CreateInstance(t);
+                    readonlyPackage.name = t.Name;
                 } catch (MemberAccessException) {
                     //Catch exception when trying to create abstract instances. Do nothing in this case
                     continue;
@@ -5508,6 +5526,15 @@ namespace PluginCCS {
                 Dic[t.Name.ToLower()] = readonlyPackage;
             }
         }
+
+        public static bool GetField(string package, ref string clas, ref string field) {
+            int i = package.IndexOf('.');
+            if (i < 1 || i == package.Length-1) return false; //must be somewhere in package not start or end
+
+            clas = package.Substring(0, i);
+            field = package.Substring(i + 1);
+            return true;
+        }
         public static ReadOnlyPackage GetReadOnlyPackage(ScriptRunner run, string package) {
             ReadOnlyPackage rop;
             if (!Dic.TryGetValue(package.ToLower(), out rop)) { return null; }
@@ -5515,8 +5542,16 @@ namespace PluginCCS {
         }
 
         public abstract class ReadOnlyPackage {
+            //Not readonly bc would need to spam constructors in every child class
+            public string name;
             public abstract string desc { get; }
+            public virtual string[] descLines { get { return new string[] { desc }; } }
             public abstract string Getter(ScriptRunner run);
+            public virtual string Getter(ScriptRunner run, string field) {
+                run.Error("Error trying to read preset package \"{0}.{1}\": {2} does not support period-separated fields.",
+                    name.ToLower(), field.ToLower(), name);
+                return null;
+            }
         }
 
         public class MBCoords : ReadOnlyPackage {
@@ -5952,43 +5987,62 @@ namespace PluginCCS {
             public override string Name { get { return "Preset packages"; } }
 
             static string[] runArgDocs = new string[] {
-                "The arguments that are passed along with the #label when the script is run.",
-                "    runArg[number]",
-                "The 0th runArg is always the name of the label the script started from.",
-                "The following runArgs are optional and will be given the value of the extra arguments you pass along with a label.",
-                "    For example: /oss #entryDenied|The_Club|you're_not_cool.",
-                "-       #entryDenied",
-                "-           msg You can't enter {runArg1} because {runArg2}",
-                "-           kill",
-                "-           // result: The player is murdered and recieves the message \"You can't enter The Club because you're not cool.\"",
-                "-       quit",
-                "This is extremely useful if you want to have reuseable macros that perform some set of actions many times but with only slightly different details",
-                "(like a name or number difference).",
-                "If you use a runArg that has not been specified, it will have no value or count as 0 if used as a number.",
-                "    For example, running the above script but with just \"/oss #entryDenied\" would result in \"You can't enter  because  \"",
-                "As a final note, you can change runArgs when you specify labels with goto, jump, call, newthread, and reply actions.",
-                "    For example:",
-                "-       #clubEntrance",
-                "-           msg You approach the bouncer...",
-                "-           delay 2000",
-                "-           ifnot item SUNGLASSES jump #entryDenied|The_Club|you're_not_cool.",
-                "-           ",
-                "-           msg You're always welcome here, cool cat.",
-                "-       quit",
+                "runArg[number]",
+                "   The arguments that are passed along with the #label when the script is run.",
+                "   The 0th runArg is always the name of the label the script started from.",
+                "   The following runArgs are optional and will be given the value of the extra arguments you pass along with a label.",
+                "   For example: /oss #entryDenied|The_Club|you're_not_cool.",
+                "-      #entryDenied",
+                "-          msg You can't enter {runArg1} because {runArg2}",
+                "-          kill",
+                "-          // result: The player is murdered and recieves the message \"You can't enter The Club because you're not cool.\"",
+                "-      quit",
+                "   This is extremely useful if you want to have reuseable macros that perform some set of actions many times but with only slightly different details",
+                "   (like a name or number difference).",
+                "   If you use a runArg that has not been specified, it will have no value or count as 0 if used as a number.",
+                "   For example, running the above script but with just \"/oss #entryDenied\" would result in \"You can't enter  because  \"",
+                "   As a final note, you can change runArgs when you specify labels with goto, jump, call, newthread, and reply actions.",
+                "   For example:",
+                "-      #clubEntrance",
+                "-          msg You approach the bouncer...",
+                "-          delay 2000",
+                "-          ifnot item SUNGLASSES jump #entryDenied|The_Club|you're_not_cool.",
+                "-          ",
+                "-          msg You're always welcome here, cool cat.",
+                "-      quit",
             };
 
             public override List<string> Body() {
                 List<string> body = new List<string>();
 
-                string lastDesc = null;
-                foreach (var pair in ReadOnlyPackages.Dic) {
-                    string curDesc = pair.Value.desc;
-                    if (curDesc != lastDesc) { body.Add(curDesc); }
-                    body.Add("    " + pair.Value.GetType().Name);
-                    lastDesc = curDesc;
+
+                //Can't index a dictionary normally... work around by converting to list first
+                List<KeyValuePair<string, ReadOnlyPackages.ReadOnlyPackage>> pairs = new List<KeyValuePair<string, ReadOnlyPackages.ReadOnlyPackage>>(); //OUGH
+                foreach (KeyValuePair<string, ReadOnlyPackages.ReadOnlyPackage> pair in ReadOnlyPackages.Dic) {
+                    pairs.Add(pair);
+                }
+
+                for (int i = 0; i < pairs.Count; i++) {
+                    KeyValuePair<string, ReadOnlyPackages.ReadOnlyPackage> pair = pairs[i];
+                    string[] nextDesc = (i < pairs.Count-1) ? pairs[i + 1].Value.descLines : null;
+
+                    body.Add(pair.Value.GetType().Name);
+                    if (nextDesc == null || !DescsSame(pair.Value.descLines, nextDesc)) {
+                        foreach (string line in pair.Value.descLines) {
+                            body.Add("    " + line);
+                        }
+                        body.Add("");
+                    }
                 }
                 body.AddRange(runArgDocs);
                 return body;
+            }
+            static bool DescsSame(string[] a, string[] b) {
+                if (a.Length != b.Length) return false;
+                for (int i = 0; i < a.Length; i++) {
+                    if (a[i] != b[i]) return false;
+                }
+                return true;
             }
         }
         public class LabelSection : Section {
