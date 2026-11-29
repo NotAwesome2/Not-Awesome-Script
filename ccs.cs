@@ -2759,7 +2759,10 @@ namespace PluginCCS {
             ReadOnlyPackages.ReadOnlyPackage rop;
             if (ReadOnlyPackages.GetField(stringName, ref clas, ref field)) {
                 rop = ReadOnlyPackages.GetReadOnlyPackage(this, clas);
-                if (rop != null) return rop.Getter(this, field);
+                if (rop != null) {
+                    string got = rop.Getter(this, field);
+                    if (got != null) return got;
+                }
             } else {
                 rop = ReadOnlyPackages.GetReadOnlyPackage(this, stringName);
                 if (rop != null) return rop.Getter(this);
@@ -2784,10 +2787,16 @@ namespace PluginCCS {
             ReadOnlyPackages.ReadOnlyPackage rop;
             if (ReadOnlyPackages.GetField(stringName, ref clas, ref field)) {
                 rop = ReadOnlyPackages.GetReadOnlyPackage(this, clas);
+                if (rop != null) {
+                    string got = rop.Getter(this, field);
+                    if (got != null) {
+                        Error("You cannot set a value to the preset package \"{0}.{1}\" because it is read only", rop.GetType().Name, field); return;
+                    }
+                }
             } else {
                 rop = ReadOnlyPackages.GetReadOnlyPackage(this, stringName);
+                if (rop != null) { Error("You cannot set a value to the preset package \"{0}\" because it is read only", rop.GetType().Name); return; }
             }
-            if (rop != null) { Error("You cannot set a value to the preset package \"{0}\" because it is read only", rop.GetType().Name); return; }
 
             try {
                 scriptData.SetString(stringName, value, perms, script.name); //throw handled :)
@@ -5550,12 +5559,23 @@ namespace PluginCCS {
             public virtual string DocName { get { return name; } }
             public abstract string desc { get; }
             public virtual string[] descLines { get { return new string[] { desc }; } }
+            /// <summary>
+            /// Always returns a string
+            /// </summary>
             public abstract string Getter(ScriptRunner run);
+            /// <summary>
+            /// Returns null if no field to get
+            /// </summary>
             public virtual string Getter(ScriptRunner run, string field) {
-                run.Error("Error trying to read preset package \"{0}.{1}\": {2} does not support period-separated fields.",
-                    name, field, name);
-                return "";
+                //No error, breaks setsplit on fields like PlayerPos
+                //run.Error("Error trying to read preset package \"{0}.{1}\": {2} does not support period-separated fields.",
+                //    name, field, name);
+                return null;
+                //Return null indicates skip this and read the normal package at this package name
             }
+            /// <summary>
+            /// Should be unused as we don't want to throw errors when reading unknown fields to allow setsplit on fields
+            /// </summary>
             public void FieldError(ScriptRunner run, string field, string reason, params string[] args) {
                 string prefix = String.Format("Error trying to read preset package \"{0}.{1}\": ", name, field);
                 run.Error(prefix+reason, args);
@@ -5777,10 +5797,7 @@ namespace PluginCCS {
                 string fieldKeyName;
                 int fieldKeyCode;
                 Hotkeys.GetKeyCode(field, out fieldKeyName, out fieldKeyCode);
-                if (fieldKeyName == null) {
-                    FieldError(run, field, "There is no keycode named \"{0}\"", field);
-                    return "";
-                }
+                if (fieldKeyName == null) return null;
 
                 int reboundKeyCode = run.scriptData.hotkeys.keybinds.Filter(fieldKeyCode);
                 return Hotkeys.GetKeyName(reboundKeyCode);
