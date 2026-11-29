@@ -5377,6 +5377,129 @@ namespace PluginCCS {
                 run.p.Send(Packet.SetHotbar(Block.ToRaw(block), (byte)slot, run.p.Session.hasExtBlocks));
             }
         }
+        public class InventoryOrder : ScriptAction {
+            public override Cat cat { get { return Cat.Player; } }
+            public override string[] documentation { get { return new string[] {
+                "[Block] [order]",
+                "    Moves [block] in the inventory to the [order] specified.",
+                "    Use 0 order to hide a block.",
+                "inventoryorder clear",
+                "    Hides all blocks in the inventory.",
+                "inventoryorder reset",
+                "    Reset orders to normal for the whole inventpry.",
+            }; } }
+            public override string name { get { return "inventoryorder"; } }
+
+            public override void Behavior(ScriptRunner run) {
+                string[] bits = run.args.SplitSpaces();
+
+                if (bits[0].CaselessEq("clear")) { Clear(run); return; }
+                if (bits[0].CaselessEq("reset")) { Reset(run); return; }
+
+                if (bits.Length < 2) { run.Error("Not enough arguments for {0}", name); return; }
+
+                BlockID block;
+                ushort order = 0;
+
+                if (!CommandParser.GetBlock(run.p, bits[0], out block)) { run.ErrorAbove(); return; }
+                if (block == Block.Air) { run.Error("Cannot reorder air block."); return; }
+                if (!CommandParser.GetUShort(run.p, bits[1], "Hotbar slot", ref order, 0, Block.MaxRaw)) { run.ErrorAbove(); return; }
+                if (Block.IsPhysicsType(block)) { run.Error("Cannot reorder physics blocks."); return; }
+                block = Block.ToRaw(block);
+
+                if (!run.p.Supports(CpeExt.InventoryOrder)) return;
+                run.p.Send(Packet.SetInventoryOrder(block, order, run.p.Session.hasExtBlocks));
+            }
+            void Clear(ScriptRunner run) {
+                if (!run.p.Supports(CpeExt.InventoryOrder)) return;
+
+                //BlockDefinition[] defs = run.p.level.CustomBlockDefs;
+                //Unneeded for now, seemingly indexed by server-side ID not raw client
+
+                for (int i = 1; i <= Block.MaxRaw; i++) {
+                    run.p.Send(Packet.SetInventoryOrder((ushort)i, 0, run.p.Session.hasExtBlocks));
+                }
+            }
+            void Reset(ScriptRunner run) {
+                if (!run.p.Supports(CpeExt.InventoryOrder)) return;
+                SendLevelInventoryOrder(run.p);
+            }
+
+            //Copy pasted from MCGalaxy due to being internal
+            internal unsafe static void SendLevelInventoryOrder(Player pl) {
+                BlockDefinition[] defs = pl.level.CustomBlockDefs;
+                int maxRaw = pl.Session.MaxRawBlock;
+                int count  = maxRaw + 1;
+
+                int* order_to_blocks = stackalloc int[Block.ExtendedCount];
+                int* block_to_orders = stackalloc int[Block.ExtendedCount];
+                for (int b = 0; b < Block.ExtendedCount; b++) 
+                {
+                    order_to_blocks[b] = -1;
+                    block_to_orders[b] = -1;
+                }
+            
+                // Fill slots with explicit order
+                for (int i = 0; i < defs.Length; i++) 
+                {
+                    BlockDefinition def = defs[i];
+                    if (def == null || def.RawID > maxRaw) continue;
+                    if (def.InventoryOrder == -1) continue;
+                
+                    if (def.InventoryOrder != 0) {
+                        if (order_to_blocks[def.InventoryOrder] != -1) continue;
+                        order_to_blocks[def.InventoryOrder] = def.RawID;
+                    }
+                    block_to_orders[def.RawID] = def.InventoryOrder;
+                }
+            
+                // Put blocks into their default slot if slot is unused
+                for (int i = 0; i < defs.Length; i++) 
+                {
+                    BlockDefinition def = defs[i];
+                    int raw = def != null ? def.RawID : i;
+                    if (raw > maxRaw || (def == null && raw >= Block.CPE_COUNT)) continue;
+                
+                    if (def != null && def.InventoryOrder >= 0) continue;
+                    if (order_to_blocks[raw] == -1) {
+                        order_to_blocks[raw] = raw;
+                        block_to_orders[raw] = raw;
+                    }
+                }
+            
+                // Push blocks whose slots conflict with other blocks into free slots at end
+                for (int i = defs.Length - 1; i >= 0; i--) 
+                {
+                    BlockDefinition def = defs[i];
+                    int raw = def != null ? def.RawID : i;
+                    if (raw > maxRaw || (def == null && raw >= Block.CPE_COUNT)) continue;
+                
+                    if (block_to_orders[raw] != -1) continue;
+                    for (int slot = count - 1; slot >= 1; slot--) {
+                        if (order_to_blocks[slot] != -1) continue;
+                    
+                        block_to_orders[raw]  = slot;
+                        order_to_blocks[slot] = raw;
+                        break;
+                    }
+                }
+            
+                for (int raw = 0; raw < count; raw++) 
+                {
+                    int order = block_to_orders[raw];
+                    if (order == -1) order = 0;
+                
+                    BlockDefinition def = defs[Block.FromRaw((BlockID)raw)];
+                    if (def == null && raw >= Block.CPE_COUNT) continue;
+                    // Special case, don't want 255 getting hidden by default
+                    if (raw == 255 && def.InventoryOrder == -1) continue;
+                
+                    pl.Send(Packet.SetInventoryOrder((BlockID)raw, (BlockID)order, pl.Session.hasExtBlocks));
+                }
+            }
+            //End copy paste
+        }
+
 
     }
 
