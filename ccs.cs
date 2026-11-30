@@ -500,7 +500,7 @@ namespace PluginCCS {
             //the script has to be ran as if from a message block
             CommandData cmdData = default(CommandData); cmdData.Context = CommandContext.MessageBlock;
 
-            new ScriptRunner(p, p.level, replyData.scriptName, replyData.labelName, replyData.perms, false, cmdData, null).Run();
+            new ScriptRunner(p, p.level, replyData.scriptName, replyData.labelName, replyData.perms, false, cmdData, replyData.runArgs).Run();
         }
         public static void SetUpDone(Player p) {
             p.Message("&e(say a number to choose a response from the right →→)");
@@ -2298,10 +2298,13 @@ namespace PluginCCS {
             int replyNum = -1;
             if (!CommandParser.GetInt(p, replyBits[0], "Script setup reply number", ref replyNum, 1, CmdReplyTwo.maxReplyCount)) { ErrorAbove(); return; }
             string replyMessage = replyBits[1];
-            string labelName = replyBits[2];
+
+            string labelName;
+            List<string> runArgs;
+            UnsplitLabelAndRunArgs(replyBits[2], out labelName, out runArgs, curLine.uses.convertRunArgUnderscores);
 
             //replyNum is from 1-6 but replies is indexed from 0-5
-            scriptData.replies[replyNum - 1] = new ReplyData(script.name, labelName, perms, notifyPlayer);
+            scriptData.replies[replyNum - 1] = new ReplyData(script.name, labelName, runArgs, perms, notifyPlayer);
 
             CpeMessageType type = CmdReplyTwo.GetReplyMessageType(replyNum);
             p.SendCpeMessage(type, "%f[" + replyNum + "] " + replyMessage, CmdReplyTwo.replyPriority);
@@ -6398,11 +6401,13 @@ namespace PluginCCS {
     public class ReplyData {
         public readonly string scriptName;
         public readonly string labelName;
+        public readonly List<string> runArgs;
         public readonly RunnerPerms perms;
         public readonly bool notifyPlayer;
-        public ReplyData(string scriptName, string labelName, RunnerPerms perms, bool notifyPlayer) {
+        public ReplyData(string scriptName, string labelName, List<string> runArgs, RunnerPerms perms, bool notifyPlayer) {
             this.scriptName = scriptName;
             this.labelName = labelName;
+            this.runArgs = runArgs;
             this.perms = perms;
             this.notifyPlayer = notifyPlayer;
         }
