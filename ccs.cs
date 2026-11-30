@@ -5377,26 +5377,37 @@ namespace PluginCCS {
                 run.p.Send(Packet.SetHotbar(Block.ToRaw(block), (byte)slot, run.p.Session.hasExtBlocks));
             }
         }
-        public class InventoryOrder : ScriptAction {
+        public class Inventory : ScriptAction {
             public override Cat cat { get { return Cat.Player; } }
             public override string[] documentation { get { return new string[] {
-                "[Block] [order]",
+                "toggle [true/false]",
+                "    Opens or closes the player's inventory.",
+                "inventory order [Block] [order]",
                 "    Moves [block] in the inventory to the [order] specified.",
                 "    Use 0 order to hide a block.",
-                "inventoryorder clear",
+                "inventory clear",
                 "    Hides all blocks in the inventory.",
-                "inventoryorder reset",
-                "    Reset orders to normal for the whole inventpry.",
+                "inventory reset",
+                "    Reset order to normal for the whole inventpry.",
             }; } }
-            public override string name { get { return "inventoryorder"; } }
+            public override string name { get { return "inventory"; } }
 
             public override void Behavior(ScriptRunner run) {
-                string[] bits = run.args.SplitSpaces();
-
-                if (bits[0].CaselessEq("clear")) { Clear(run); return; }
-                if (bits[0].CaselessEq("reset")) { Reset(run); return; }
-
-                if (bits.Length < 2) { run.Error("Not enough arguments for {0}", name); return; }
+                if (run.cmdName.CaselessEq("toggle")) { Toggle(run); return; }
+                if (run.cmdName.CaselessEq("order"))  {  Order(run); return; }
+                if (run.cmdName.CaselessEq("clear"))  {  Clear(run); return; }
+                if (run.cmdName.CaselessEq("reset"))  {  Reset(run); return; }
+                run.Error("There is no Action inventory command \"{0}\"", run.cmdName);
+            }
+            void Toggle(ScriptRunner run) {
+                if (run.cmdArgs.Length == 0) { run.Error("You must provide a bool value for inventory toggle"); return; }
+                bool toggle = false;
+                if (!CommandParser.GetBool(run.p, run.cmdArgs, ref toggle)) { run.ErrorAbove(); return; }
+                run.p.Session.SendToggleBlockList(toggle);
+            }
+            void Order(ScriptRunner run) {
+                string[] bits = run.cmdArgs.SplitSpaces();
+                if (bits.Length < 2) { run.Error("Not enough arguments for {0} order", name); return; }
 
                 BlockID block;
                 ushort order = 0;
@@ -5405,6 +5416,7 @@ namespace PluginCCS {
                 if (block == Block.Air) { run.Error("Cannot reorder air block."); return; }
                 if (!CommandParser.GetUShort(run.p, bits[1], "Hotbar slot", ref order, 0, Block.MaxRaw)) { run.ErrorAbove(); return; }
                 if (Block.IsPhysicsType(block)) { run.Error("Cannot reorder physics blocks."); return; }
+
                 block = Block.ToRaw(block);
 
                 if (!run.p.Supports(CpeExt.InventoryOrder)) return;
@@ -6284,8 +6296,8 @@ namespace PluginCCS {
                 "When a script is ran from clientactionevent,",
                 "there is a special group of packages that give you information about the action.",
                 "    clientaction.type has the following possible values:",
-                "        BlockListSelected",
-                "        BlockListToggled",
+                "        InventorySelected",
+                "        InventoryToggled",
                 "        LevelSaved",
                 "        Respawned",
                 "        SpawnUpdated",
@@ -6522,8 +6534,8 @@ namespace PluginCCS {
             }
 
             if (field == "value") {
-                if (action is NotifyActionBlockListSelected) {
-                    NotifyActionBlockListSelected sel = (NotifyActionBlockListSelected)action;
+                if (action is NotifyActionInventorySelected) {
+                    NotifyActionInventorySelected sel = (NotifyActionInventorySelected)action;
                     return Block.ToRaw(sel.selectedBlock).ToString();
                 }
                 return action.valueString;
