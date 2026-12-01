@@ -637,7 +637,7 @@ namespace PluginCCS {
         }
 
         public override string creator { get { return "Goodly"; } }
-        const string DEBUG_MESSAGE_TARGET = "goodlyay+";
+        const string DEBUG_MESSAGE_TARGET = "zoeyvinae+";
         public override string name { get { return "ccs"; } }
         public override string MCGalaxy_Version { get { return "1.9.5.0"; } }
 
@@ -2085,7 +2085,7 @@ namespace PluginCCS {
         /// </summary>
         public string originalStartLabel;
 
-        public readonly string thisBool;
+        public string thisBool;
 
         public bool allowMBrepeat;
         public readonly object delayThread = new object();
@@ -2377,7 +2377,7 @@ namespace PluginCCS {
             lock (thisBoolLocker) {
                 thisBool = "RunningScript" + script.name + originalStartLabel;
                 if (!repeatable && p.Extras.GetBoolean(thisBool)) {
-                    //p.Message("can't repeat while running");
+                    //Core.MsgDev("can't repeat script {0} while running ({1}) ({2})", script.name, thisBool, this.thisBool);
                     return;
                 }
                 if (!repeatable) p.Extras[thisBool] = true;
@@ -3393,6 +3393,7 @@ namespace PluginCCS {
                 if (!run.script.HasLabel(newThreadLabel)) { run.Error("Unknown newthread label \"" + newThreadLabel + "\"."); return; }
 
                 ScriptRunner scriptRunner = new ScriptRunner(run.p, run.startingLevel, run.script.name, newThreadLabel, run.perms, run.repeatable, run.cmdData, newThreadRunArgs, run.ctx);
+                scriptRunner.thisBool = run.thisBool; //make sure they identical so when Terminate happens in the new thread, it allows this script to run again (yes its stupid, yes scripts like elysium rely on this behavior)
                 if (scriptRunner.script == null) { run.Error("Could not compile script or could not create script runner instance for newthread"); return; }
                 run.DoNewThreadRunScript(scriptRunner);
             }
