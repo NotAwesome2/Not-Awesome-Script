@@ -1,7 +1,6 @@
 //pluginref __item.dll
 //pluginref _extralevelprops.dll
 //pluginref _na2lib.dll
-//pluginref _sqldata.dll
 
 //reference System.Core.dll
 //reference System.dll
@@ -712,7 +711,7 @@ namespace PluginCCS {
         internal static void ConvertToSQL(Player p, string stringName, string scriptName, string sqlColumnName) {
             int moved = 0;
 
-            SQLData.Register(sqlColumnName);
+            //SQLData.Register(sqlColumnName);
 
 
             lock (scriptDataLocker) {
@@ -736,7 +735,7 @@ namespace PluginCCS {
 
                     //if (inv.Name == "zoeyvinae+") {
                         //p.Message("&e{0}, {1}", inv.Name, value);
-                        SQLData.Write(inv.Name, sqlColumnName, value);
+                        //SQLData.Write(inv.Name, sqlColumnName, value);
                         SetData(inv.Name, stringName, "", RunnerPerms.Staff, scriptName);
                     //}
 
@@ -763,7 +762,7 @@ namespace PluginCCS {
         public static Command itemsCmd;
         public static Command updateOsScriptCmd;
         public static Command downloadScriptCmd;
-        public static Command convertCmd;
+        //public static Command convertCmd;
 
         static Command[] cmds = new Command[] { new KeybindCommand(), new CmdDefineHotkey(), new CmdScriptAction(), new CmdOsScriptAction(), };
 
@@ -813,7 +812,7 @@ namespace PluginCCS {
             itemsCmd = new CmdItems();
             updateOsScriptCmd = new CmdUpdateOsScript();
             downloadScriptCmd = new CmdDownloadScript();
-            convertCmd = new CmdConvertScriptData();
+            //convertCmd = new CmdConvertScriptData();
 
             Command.Register(tempBlockCmd);
             Command.Register(tempChunkCmd);
@@ -826,7 +825,7 @@ namespace PluginCCS {
             Command.Register(itemsCmd);
             Command.Register(updateOsScriptCmd);
             Command.Register(downloadScriptCmd);
-            Command.Register(convertCmd);
+            //Command.Register(convertCmd);
 
             foreach (Command cmd in cmds) { Command.Register(cmd); }
 
@@ -869,7 +868,7 @@ namespace PluginCCS {
             Command.Unregister(itemsCmd);
             Command.Unregister(updateOsScriptCmd);
             Command.Unregister(downloadScriptCmd);
-            Command.Unregister(convertCmd);
+            //Command.Unregister(convertCmd);
 
             foreach (Command cmd in cmds) { Command.Unregister(cmd); }
 
