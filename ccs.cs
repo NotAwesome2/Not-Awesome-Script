@@ -753,18 +753,14 @@ namespace PluginCCS {
         public static Command tempBlockCmd;
         public static Command tempChunkCmd;
         public static Command stuffCmd;
-        public static Command dropCmd;
         public static Command runscriptCmd;
         public static Command osRunscriptCmd;
 
-        public static Command debugScriptCmd;
-        public static Command replyCmd;
-        public static Command itemsCmd;
-        public static Command updateOsScriptCmd;
-        public static Command downloadScriptCmd;
-        //public static Command convertCmd;
-
-        static Command[] cmds = new Command[] { new KeybindCommand(), new CmdDefineHotkey(), new CmdScriptAction(), new CmdOsScriptAction(), };
+        static List<Command> cmds = new List<Command> {
+            new CmdDrop(),
+            new CmdDebugScript(), new CmdReplyTwo(), new CmdItems(), new CmdUpdateOsScript(), new CmdDownloadScript(),
+            new KeybindCommand(), new CmdDefineHotkey(), new CmdScriptAction(), new CmdOsScriptAction(), new CmdCancelScripts(),
+        };
 
         static Command _boostCmd = null;
         public static Command boostCmd {
@@ -801,31 +797,11 @@ namespace PluginCCS {
             Keybinds.PluginLoad();
             PersistentAnnouncements.PluginLoad();
 
-            tempBlockCmd = new CmdTempBlock();
-            tempChunkCmd = new CmdTempChunk();
-            stuffCmd = new CmdStuff();
-            dropCmd = new CmdDrop();
-            runscriptCmd = new CmdScript();
-            osRunscriptCmd = new CmdOsScript();
-            debugScriptCmd = new CmdDebugScript();
-            replyCmd = new CmdReplyTwo();
-            itemsCmd = new CmdItems();
-            updateOsScriptCmd = new CmdUpdateOsScript();
-            downloadScriptCmd = new CmdDownloadScript();
-            //convertCmd = new CmdConvertScriptData();
-
-            Command.Register(tempBlockCmd);
-            Command.Register(tempChunkCmd);
-            Command.Register(stuffCmd);
-            Command.Register(dropCmd);
-            Command.Register(runscriptCmd);
-            Command.Register(osRunscriptCmd);
-            Command.Register(debugScriptCmd);
-            Command.Register(replyCmd);
-            Command.Register(itemsCmd);
-            Command.Register(updateOsScriptCmd);
-            Command.Register(downloadScriptCmd);
-            //Command.Register(convertCmd);
+            cmds.Add(tempBlockCmd = new CmdTempBlock());
+            cmds.Add(tempChunkCmd = new CmdTempChunk());
+            cmds.Add(stuffCmd = new CmdStuff());
+            cmds.Add(runscriptCmd = new CmdScript());
+            cmds.Add(osRunscriptCmd = new CmdOsScript());
 
             foreach (Command cmd in cmds) { Command.Register(cmd); }
 
@@ -856,19 +832,6 @@ namespace PluginCCS {
             ExtraLevelProps.ExtraLevelProps.Unregister(multiPlayerProp);
 
             PersistentAnnouncements.PluginUnload();
-
-            Command.Unregister(tempBlockCmd);
-            Command.Unregister(tempChunkCmd);
-            Command.Unregister(stuffCmd);
-            Command.Unregister(dropCmd);
-            Command.Unregister(runscriptCmd);
-            Command.Unregister(osRunscriptCmd);
-            Command.Unregister(debugScriptCmd);
-            Command.Unregister(replyCmd);
-            Command.Unregister(itemsCmd);
-            Command.Unregister(updateOsScriptCmd);
-            Command.Unregister(downloadScriptCmd);
-            //Command.Unregister(convertCmd);
 
             foreach (Command cmd in cmds) { Command.Unregister(cmd); }
 
@@ -1410,6 +1373,34 @@ namespace PluginCCS {
             p.Message("&T/DebugScript [true/false] <milliseconds>");
             p.Message("&HStarts or stops script debugging mode");
             p.Message("&HMakes script print every action it does to chat with optional added <milliseconds> delay after each action.");
+        }
+    }
+    public class CmdCancelScripts : Command2 {
+        public override string name { get { return "CancelScripts"; } }
+        public override string shortcut { get { return ""; } }
+        public override bool MessageBlockRestricted { get { return true; } }
+        public override string type { get { return "other"; } }
+        public override bool museumUsable { get { return false; } }
+        public override LevelPermission defaultRank { get { return LevelPermission.Admin; } }
+        public override bool UpdatesLastCmd { get { return false; } }
+
+        public override void Use(Player p, string message, CommandData data) {
+            if (!(LevelInfo.IsRealmOwner(p.name, p.level.name) || p.group.Permission >= LevelPermission.Operator)) {
+                p.Message("You can only use %b/{0} %Sif you are the map owner.", name);
+                return;
+            }
+
+            ScriptData scriptData = Core.GetScriptData(p);
+            List<string> cancelled = scriptData.CancelScripts(true);
+            foreach (string desc in cancelled) {
+                p.Message("&WTerminated script &7{0}", desc);
+            }
+            p.Message("Terminated a total of &b{0}&S running scripts!", cancelled.Count);
+        }
+
+        public override void Help(Player p) {
+            p.Message("&T/CancelScripts");
+            p.Message("&HTerminates all scripts that are currently running for you.");
         }
     }
     public class CmdDownloadScript : CmdScript {
@@ -2100,6 +2091,7 @@ namespace PluginCCS {
             localPackages.Clear(matcher);
         }
 
+        public void ResetActionCounter() { actionCounter = 0; }
         public int actionCounter { get; private set; }
         int newThreadNestLevel;
 
@@ -3476,6 +3468,16 @@ namespace PluginCCS {
             public override void Behavior(ScriptRunner run) {
                 run.SetString(run.cmdName, run.cmdArgs);
             }
+        }
+        public class ResetActionCount : ScriptAction {
+            public override Cat cat { get { return Cat.Control_Flow; } }
+            public override string[] documentation { get { return new string[] {
+                "",
+                "    Resets the total number of actions this script performs, allowing it to continue for a longer period of time before automatically shutting off.",
+                "    This Action should be used sparingly in order to enable persistent (infinitely running) game loops.",
+            }; } }
+            public override string name { get { return "resetactioncount"; } }
+            public override void Behavior(ScriptRunner run) { run.ResetActionCounter(); }
         }
 
         public abstract class SetMath : ScriptAction {
@@ -6809,15 +6811,7 @@ namespace PluginCCS {
         }
         public void OnPlayerSpawning() {
 
-            lock (activeScriptsLocker) {
-                for (int i = activeScripts.Count - 1; i >= 0; i--) {
-                    lock (activeScripts[i].delayThread) {
-                        activeScripts[i].cancelled = true;
-                        Monitor.Pulse(activeScripts[i].delayThread); // Stops ongoing delay
-                        activeScripts.Remove(activeScripts[i]);
-                    }
-                }
-            }
+            CancelScripts(false);
 
             if (debugging) p.Message("Script debugging mode is now &cfalse&S.");
             debugging = false;
@@ -6836,6 +6830,22 @@ namespace PluginCCS {
             prevModel = null;
             //No RevertSkin here since it's already done right before joining a level
             customMOTD = null;
+        }
+        public List<string> CancelScripts(bool getList) {
+
+            List<string> totalCancelled = getList ? new List<string>() : null;
+
+            lock (activeScriptsLocker) {
+                for (int i = activeScripts.Count - 1; i >= 0; i--) {
+                    lock (activeScripts[i].delayThread) {
+                        activeScripts[i].cancelled = true;
+                        Monitor.Pulse(activeScripts[i].delayThread); // Stops ongoing delay
+                        if (getList) totalCancelled.Add(activeScripts[i].script.name + " " + activeScripts[i].originalStartLabel);
+                        activeScripts.Remove(activeScripts[i]);
+                    }
+                }
+            }
+            return totalCancelled;
         }
         public void RevertSkin(bool respawnEntity) {
             if (prevSkin == null) return;
