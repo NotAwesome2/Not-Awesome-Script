@@ -2084,6 +2084,22 @@ namespace PluginCCS {
 
         public int actionIndex;
         public List<int> comebackToIndex = new List<int>();
+
+
+        /// <summary>
+        /// This instance or the instance this newthread was originally spawned from, when applicable
+        /// </summary>
+        public ScriptRunner newthreadParent { get { return _newthreadParent == null ? this : _newthreadParent; } set { _newthreadParent = value; } }
+        public ScriptRunner _newthreadParent = null;
+
+        public readonly object newthreadsLocker = new object();
+        int newthreadNestLevel = 0;
+        public bool isNewthread { get { return _newthreadParent != null; } }
+        /// <summary>
+        /// Must be separate from newthreads List itself as newthreads.Count is only modified after the new thread begins running,
+        /// which may be too late to stop thread overload. Also need to be able to subtract them which isn't so easy right now
+        /// </summary>
+        public int concurrentNewthreads = 0;
         public List<Thread> newthreads = new List<Thread>();
 
         Dictionary<string, string> localPackages = new Dictionary<string, string>();
@@ -2093,7 +2109,6 @@ namespace PluginCCS {
 
         public void ResetActionCounter() { actionCounter = 0; }
         public int actionCounter { get; private set; }
-        int newThreadNestLevel;
 
         public static bool isCefMessage(string message) { return message.StartsWith("cef "); }
         public bool hasCef { get; private set; }
@@ -2209,13 +2224,22 @@ namespace PluginCCS {
         }
         public void DoNewThreadRunScript(ScriptRunner scriptRunner) {
             scriptRunner.originalStartLabel = this.startLabel;
+
+            if (this.newthreadNestLevel+1 > perms.recursiveThreadLimit) {
+                Error("You cannot call a newthread from another newthread more than {0} times in a row.", perms.recursiveThreadLimit);
+                return;
+            }
+
+            lock (newthreadParent.newthreadsLocker) { newthreadParent.concurrentNewthreads++; }
+
             Thread thread = new Thread(
                     () => {
                         try {
-                            scriptRunner._Run(newThreadNestLevel + 1);
+                            scriptRunner._Run(newthreadParent, newthreadNestLevel + 1);
                         } catch (Exception ex) {
                             Logger.LogError(ex);
-                            Error("An error occurred and newthread {0} could not be executed.", scriptRunner.startLabel);
+                            p.Message("&WAn error occurred and newthread {0} could not be executed.", scriptRunner.startLabel);
+                            lock (newthreadParent.newthreadsLocker) { newthreadParent.concurrentNewthreads--; }
                         }
                     }
                 );
@@ -2375,7 +2399,7 @@ namespace PluginCCS {
             }
 
             try {
-                _Run();
+                _Run(null);
             } finally {
                 if (!repeatable) p.Extras[thisBool] = false;
             }
@@ -2471,14 +2495,12 @@ namespace PluginCCS {
         /// <summary>
         /// Runs the script without checking if script is null and without setting/checking thisBool
         /// </summary>
-        void _Run(int newThreadNestLevel = 1) {
+        void _Run(ScriptRunner parent, int newThreadNestLevel = 0) {
             actionCounter = 0;
-            this.newThreadNestLevel = newThreadNestLevel;
+            this.newthreadParent = parent;
+            this.newthreadNestLevel = newThreadNestLevel;
 
-            if (newThreadNestLevel > perms.recursiveThreadLimit) {
-                p.Message("&cScript error: You cannot call a newthread from another newthread more than {0} times in a row.", perms.recursiveThreadLimit);
-                return;
-            }
+
             if (!script.GetLabel(startLabel, out actionIndex)) {
                 if (startLabel == INPUT_LABEL) {
                     p.Message("%T/Input &Sis not used in {0}.", p.level.name);
@@ -3367,7 +3389,7 @@ namespace PluginCCS {
 
             public override void Behavior(ScriptRunner run) {
                 if (run.cmdName.Length == 0) { run.Error("Please specify a label and or runArgs for the newthread to run with."); return; }
-                if (run.newthreads.Count > run.perms.newThreadLimit) {
+                if (run.newthreadParent.concurrentNewthreads >= run.perms.newThreadLimit) {
                     run.Error("You may only run {0} threads at the same time.", run.perms.newThreadLimit);
                     return;
                 }
@@ -3423,6 +3445,11 @@ namespace PluginCCS {
                 Do(run);
             }
             public static void Do(ScriptRunner run) {
+                //If this was ran from a new thread, we've reached the end so we can subtract the total concurrently running newthreads
+                if (run.isNewthread) {
+                    lock (run.newthreadParent.newthreadsLocker) { run.newthreadParent.concurrentNewthreads--; }
+                }
+
                 //make the index at the end so it's completely finished
                 run.actionIndex = run.script.actions.Count;
                 foreach (Thread thread in run.newthreads) {
