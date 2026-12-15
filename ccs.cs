@@ -2100,6 +2100,10 @@ namespace PluginCCS {
         /// which may be too late to stop thread overload. Also need to be able to subtract them which isn't so easy right now
         /// </summary>
         public int concurrentNewthreads = 0;
+        /// <summary>
+        /// List of threads used to block parent script from removing thisBool until its newthreads have died.
+        /// Not used for tracking amount of threads or thread recursion level.
+        /// </summary>
         public List<Thread> newthreads = new List<Thread>();
 
         Dictionary<string, string> localPackages = new Dictionary<string, string>();
@@ -2236,6 +2240,14 @@ namespace PluginCCS {
                     () => {
                         try {
                             scriptRunner._Run(newthreadParent, newthreadNestLevel + 1);
+                            Thread curThread = Thread.CurrentThread;
+
+                            lock (newthreadsLocker) {
+                                //Need to remove from list of newthreads so they don't build up endlessly in a gameloop
+                                newthreads.Remove(curThread);
+                                //p.Message("Removing thread &a{0}&S.", curThread.Name);
+                            }
+
                         } catch (Exception ex) {
                             Logger.LogError(ex);
                             p.Message("&WAn error occurred and newthread {0} could not be executed.", scriptRunner.startLabel);
@@ -2243,10 +2255,13 @@ namespace PluginCCS {
                         }
                     }
                 );
-            thread.Name = "MCG_RunscriptNewThread";
+            thread.Name = "CCS_NewThread_"+script.name+scriptRunner.startLabel+":"+curLine.lineNumber;
             thread.IsBackground = true;
             thread.Start();
-            newthreads.Add(thread);
+            lock (newthreadsLocker) {
+                newthreads.Add(thread);
+                //p.Message("Added thread &a{0}&S; there are now &b{1}&S newthreads running", thread.Name, newthreads.Count);
+            }
         }
         static bool GetBoolResultFromIntCompare(double doubleValue, string condition, double doubleValueCompared, out bool scriptError) {
             scriptError = false;
@@ -3452,7 +3467,13 @@ namespace PluginCCS {
 
                 //make the index at the end so it's completely finished
                 run.actionIndex = run.script.actions.Count;
-                foreach (Thread thread in run.newthreads) {
+                for (int i = run.newthreads.Count - 1; i >= 0; i--) {
+                    if (i >= run.newthreads.Count) {
+                        //run.p.Message("Continued, i={0}; Count={1}", i, run.newthreads.Count);
+                        continue; //no threads left as these threads have all removed themselves from the list as this code was waiting from blocked thread
+                    }
+                    Thread thread = run.newthreads[i];
+                    //run.p.Message("Joining thread &a{0}", thread.Name);
                     thread.Join();
                 }
                 //p.Message("Putting thisBool to false and quitting the entire script.");
